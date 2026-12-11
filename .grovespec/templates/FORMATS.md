@@ -312,6 +312,7 @@ Every step skill **opens and closes in the same shape**, so the person finds the
 - When you can see for yourself — render the frame, run the case, read the code — look first, then recommend from what you saw (a run that touches the person's machine asks first — *The person's machine*).
 - An estimate says it is one and what it rests on ("코드를 읽어 보면 …로 보입니다"); a reading is never stated as fact.
 - Never recommend removing an existing feature; ask what it is for first.
+- When the options shape the code or the tree (how to change a node, split · merge · move), each option's impact names what it costs now **and what it leaves behind** — a boundary that stays awkward, a node that nears its size limit, the next change landing on the same spot again. Recommend the option whose structure is right; recommend a cheaper one only with the reason the right one doesn't pay now (it reaches consumers for no present gain). When this is the second change to the same spot of a node, recommend the structural fix.
 - One decision per ask — never several under one recommendation.
 
 Filled, a question reads like this (prose in the project's language; the options are just `Build on it (recommended)` · `Change something`):

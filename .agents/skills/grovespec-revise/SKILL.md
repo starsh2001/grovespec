@@ -9,7 +9,7 @@ Changing a node that already **passed a gate** — a `done` node, or an `approve
 
 > **Language: read it first.** Read `language:` from `.grovespec/config.yaml` (or `node .grovespec/bin/grovespec.mjs lang`) and write **every** reply in that language. These files are English; your output is not.
 
-> **Decisions: recommend + leave a way out.** When you ask the user to decide (split·merge·move, how to change…): **mark your recommended option `(추천)`** with a one-line why, and **always allow a free-form answer** (ask through the host's question tool — its *Other* is that answer; `FORMATS.md` "A decision, not a stage"). Don't force a closed pick.
+> **Decisions: recommend + leave a way out.** When you ask the user to decide (split·merge·move, how to change…): **mark your recommended option `(추천)`** — the structurally right one, not the smallest change (`FORMATS.md` "A decision, not a stage") — with a one-line why, and **always allow a free-form answer** (ask through the host's question tool — its *Other* is that answer; `FORMATS.md` "A decision, not a stage"). Don't force a closed pick.
 
 **Claim the node first:** `node .grovespec/bin/grovespec.mjs claim TASK-N revise` (a hotfix alignment claims the tree — §D) — non-zero = **stop** and report what it printed.
 
@@ -51,14 +51,14 @@ Change the shape in **`tree.md` only** — it's the single source of truth for p
 **A node never moves or drops alone — its whole subtree goes with it** (re-indent or remove the descendants too; a left-behind child fails `validate`'s orphan check).
 
 - **Move**: re-indent the node under its new parent in `tree.md`. The node's own Task·code stays (if the contract didn't change). ✅ exactly one parent in tree.md after the move. ❌ left under the old parent *and* the new → two parents, structure corrupted. Usually "it's used in several places → move it up."
-- **Split**: add the children's ids under this node in `tree.md` (each new id from `node .grovespec/bin/grovespec.mjs id` — never counted by eye) + divide the node's content and exact source headings into the new children's Tasks. Give every new Task canonical `refs` (including an explicit `[]` only if it is intentionally no-ref). *Keep the outer contract and split only the inside* → users aren't touched (the default). Split the outer contract too → that *is* a contract change: its consumers become recheck candidates; compute the consumer set (above) first, so you see the blast radius before committing.
+- **Split**: add the children's ids under this node in `tree.md` (each new id from `node .grovespec/bin/grovespec.mjs id` — never counted by eye) + divide the node's content and exact source headings into the new children's Tasks. Give every new Task canonical `refs` (including an explicit `[]` only if it is intentionally no-ref). *Keep the outer contract and split only the inside* → users aren't touched (the default while that contract is still the right boundary). When the split exists because the boundary itself is wrong, split the outer contract too → that *is* a contract change: its consumers become recheck candidates; compute the consumer set (above) first, so you see the blast radius before committing.
 - **Merge**: two ids into one in `tree.md`, merge the Task content into the surviving Task. Any node whose `blocked_by` listed either one now points at the merged node (update those). **The retired id is burned, never reassigned** (`grovespec id` skips it).
 
 **Then re-run the decomposition gate.** After a structure **or `refs` assignment** change (and any propagation), run **`node .grovespec/bin/grovespec.mjs reopen tree decomposition`**, then `grovespec-verify` with the **explicit target `tree`**. The command preserves settled `adjudications`, removes the prior seal, and writes the mode before round 1; never hand-reset the YAML or rely on inference from a built tree.
 - **Scale to the change**: a single move with the contract unchanged → `light`; a split·merge or several nodes → `standard`.
 - On a built tree the reviewers read each node's **id·name·Overview + `refs` only** (`reviewers.md`), and `tree.verify.yaml`'s `adjudications` carry over as do-not-raise — settled calls aren't re-litigated.
 
-> Prefer *keeping the outer contract* — that's what keeps the partial tree small and contained.
+> Prefer *keeping the outer contract* while it is still the right boundary — that's what keeps the partial tree small and contained. A wrong boundary kept to save a recheck is paid for at every later change.
 
 ### C. Leaf grew to need children (feature → skeleton)
 A `done` `feature` turns out to need sub-nodes ("scale this up / more behavior attaches here"). Reopen it, set `role: skeleton`, and **record its decomposition in the Change Log** (the children + which Contract clause each owns — exactly as `implement` would). Then:
