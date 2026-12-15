@@ -241,7 +241,7 @@ export function hotfixState (P) {
 // the record that it did. Before this, a list the person had just chosen to keep parked sent
 // `next` straight back to plan: "keep it all for later" came back as the same questions four
 // minutes on, and a request kept for later as the same question at every plan. Returns that
-// plan's anchor when nothing parked has moved since — the backlog files and the gate records
+// plan's anchor when nothing parked has moved since — the issues, the legacy backlog files and the gate records
 // (where followups live), committed or not; null when there is no plan yet, something moved,
 // or git cannot tell, which routes to plan as before.
 export function planSaw (P) {
@@ -250,7 +250,7 @@ export function planSaw (P) {
   if (all === null) return null
   const plan = all.find(c => PLAN_COMMIT.test(c.s))
   if (plan === undefined) return null
-  const paths = [P.reviewDir, P.findingsPath, P.restructuringPath, P.requestsPath]
+  const paths = [P.reviewDir, P.issuesDir, P.findingsPath, P.restructuringPath, P.requestsPath]
     .map(p => `:(literal)${p.slice(P.root.length + 1)}`)
   const moved = git(P.root, ['log', '-1', '--format=%H', `${plan.h}..HEAD`, '--', ...paths])
   if (!moved.ok || moved.out.trim() !== '') return null

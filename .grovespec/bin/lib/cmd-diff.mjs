@@ -94,6 +94,11 @@ export function cmdDiff (P, n) {
   // "gate record(s)" is the whole review dir, not only this node's records and not only
   // the yaml — round briefs and test logs live there too, and all of them are held.
   const heldNote = k => `  (${k} file(s) under ${P.reviewDir.slice(P.root.length + 1)}/ held out — gate records are not this cycle's subject)`
+  // Issues are held for the same reason: a review files what it found outside its target as an
+  // issue, so an issue file in the next round's diff hands that round the earlier finds.
+  const issuesPrefix = `${pfx}${P.issuesDir.slice(P.root.length + 1)}/`
+  const issueNote = k => `  (${k} issue file(s) under ${P.issuesDir.slice(P.root.length + 1)}/ held out — the backlog is not this cycle's subject)`
+  const allUnder = (l, prefix) => porcelainPaths(l).every(p => p.startsWith(prefix))
 
   const ids = new Set()
   let rc = ''
@@ -113,12 +118,15 @@ export function cmdDiff (P, n) {
     const st = git(P.root, ['status', '--porcelain'])
     if (!st.ok) { say('cannot read the working tree (git status failed) — uncommitted state unknown'); return 2 }
     const dirty = st.out.split('\n').filter(Boolean)
-    const shown = dirty.filter(l => !porcelainPaths(l).every(p => p.startsWith(reviewPrefix)))
+    const shown = dirty.filter(l => !allUnder(l, reviewPrefix) && !allUnder(l, issuesPrefix))
     if (shown.length) {
       say('uncommitted changes (unattributed — see `grovespec fresh`):')
       for (const d of shown) say(`  ${d}`)
     } else if (dirty.length === 0) say('working tree clean')
-    if (dirty.length - shown.length) say(heldNote(dirty.length - shown.length))
+    const heldRec = dirty.filter(l => allUnder(l, reviewPrefix)).length
+    const heldIss = dirty.filter(l => allUnder(l, issuesPrefix)).length
+    if (heldRec) say(heldNote(heldRec))
+    if (heldIss) say(issueNote(heldIss))
     return 0
   }
 
@@ -138,11 +146,13 @@ export function cmdDiff (P, n) {
 
   const files = []
   const held = new Set()
+  const heldIssues = new Set()
   for (const c of commits) {
     const tf = touched(P.root, c.h)
     if (tf === null) { say(`cannot read the files of ${c.h.slice(0, 7)} — git show failed (git >= 2.31 is required for merge-aware diffs); no diff was produced`); return 2 }
     for (const f of tf) {
       if (f.startsWith(reviewPrefix)) { held.add(f); continue }
+      if (f.startsWith(issuesPrefix)) { heldIssues.add(f); continue }
       if (!files.includes(f)) files.push(f)
     }
   }
@@ -153,13 +163,16 @@ export function cmdDiff (P, n) {
   say('files:')
   for (const f of files) say(`  ${f}`)
   if (held.size) say(heldNote(held.size))
+  if (heldIssues.size) say(issueNote(heldIssues.size))
 
   if (files.length === 0) {
     // `git diff base --` with no pathspec is the WHOLE tree — an empty cycle
     // (e.g. an --allow-empty commit) must show nothing, not everything.
     say(held.size
       ? '--- the cycle commits touched gate records only — nothing of this node to diff ---'
-      : '--- no files touched by the cycle commits — nothing to diff ---')
+      : heldIssues.size
+        ? '--- the cycle commits touched issues only — nothing of this node to diff ---'
+        : '--- no files touched by the cycle commits — nothing to diff ---')
   } else {
     say('--- diff (base → working tree, cycle files only) ---')
     // `top` makes the pathspec repo-root-relative from any cwd (the collected names
@@ -183,7 +196,8 @@ export function cmdDiff (P, n) {
   // A record touched by a cycle commit AND still dirty is ONE file — counting it in both
   // notes read as two. Only records the committed count didn't already cover are added.
   const heldDirty = dirtyLines.filter(l => porcelainPaths(l).every(p => p.startsWith(reviewPrefix)) && !porcelainPaths(l).every(p => held.has(p))).length
-  const outside = dirtyLines.filter(l => !porcelainPaths(l).some(p => files.includes(p)) && !porcelainPaths(l).every(p => p.startsWith(reviewPrefix)))
+  const outside = dirtyLines.filter(l => !porcelainPaths(l).some(p => files.includes(p)) && !allUnder(l, reviewPrefix) && !allUnder(l, issuesPrefix))
+  const heldIssuesDirty = dirtyLines.filter(l => allUnder(l, issuesPrefix) && !porcelainPaths(l).every(p => heldIssues.has(p))).length
   if (outside.length) {
     say('--- uncommitted outside the cycle files (not shown above — see `grovespec fresh`) ---')
     for (const l of outside) say(`  ${l}`)
@@ -191,5 +205,6 @@ export function cmdDiff (P, n) {
   // With nothing held from the commits, "the same reason" points at a line that was never
   // printed — say the whole reason instead of referring back to one.
   if (heldDirty) say(held.size ? `  (+ ${heldDirty} more, uncommitted — held out for the same reason)` : heldNote(heldDirty))
+  if (heldIssuesDirty) say(heldIssues.size ? `  (+ ${heldIssuesDirty} more issue file(s), uncommitted — held out for the same reason)` : issueNote(heldIssuesDirty))
   return 0
 }

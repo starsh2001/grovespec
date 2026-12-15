@@ -3,11 +3,11 @@
 > grovespec-init reads this and asks **exactly these questions, in this order, every time it runs** — first-time setup AND re-invocation (reconfigure). **Do not improvise new questions, reorder, or skip any.** A *fixed* interview is the point: every project gets configured the same way, and **nothing is decided silently**.
 > - Ask with the host's question tool — **AskUserQuestion** in Claude Code, **request_user_input_async** in Codex (not `request_user_input`, which Codex refuses outside Plan mode) — discrete options + a free-form *Other*; put the recommended default first with a one-line why. Codex's tool returns no answer to the call: the answers arrive as the user's next message, so end the turn after asking and continue from there. A host with no question tool: present the same questions in chat and wait for the answers.
 > - Write each answer to `.grovespec/config.yaml`.
-> - **Q1 sets the language** — ask Q1 in the *detected* language, the rest in the chosen `config.language`. Q2–Q4 come as one payload = one question-tool call.
-> - Only **four** questions are asked; the test command is **not** one (see the note after Q4 for why).
+> - **Q1 sets the language** — ask Q1 in the *detected* language, the rest in the chosen `config.language`. Q2–Q5 come as one question-tool call; **Q6 (structure profile) is asked on greenfield only**, as a second call once those answers are in.
+> - Every option list ends with **맡기기 — GroveSpec이 고르기** (delegate); each **Write:** line says what it maps to. The test command is **not** asked (see the note after Q6 for why).
 
 > **This is a FIXED questionnaire — the strings come from the machine; you do NOT compose them.**
-> - **Q2–Q4: run `node .grovespec/bin/grovespec.mjs interview claude` in Claude Code, `… interview codex` in Codex** — it prints the questions as one JSON array in that host's question schema (`[Q2, Q3, Q4]`). **Paste it into the `questions` field byte-for-byte.** The Claude form has every non-ASCII character already `\uXXXX`-escaped; the Codex form is plain UTF-8. The Codex form also carries each option's explanation inside the question text (its options are bare labels); the labels are identical in both forms, so the **Write:** lines map either. Don't re-type it, don't re-encode it, don't "fix" it. (Why the machine holds the strings: re-typing them corrupted single Korean characters in two separate runs — `가벼운`→`가버운`, `나뉩니다`→`나뉜니다` — by hand-encoding `\uXXXX` codepoints; a "copy, don't compose" warning stopped neither. Pre-escaped ASCII leaves no encoding step to get wrong.)
+> - **Q2–Q6: run `node .grovespec/bin/grovespec.mjs interview claude` in Claude Code, `… interview codex` in Codex** — it prints the questions as one JSON array in that host's question schema (`[Q2, Q3, Q4, Q5, Q6]`). **Paste its objects into the `questions` field byte-for-byte**: `[0]`–`[3]` in the first call (Claude Code's tool takes at most four), `[4]` alone in the second, greenfield only. The Claude form has every non-ASCII character already `\uXXXX`-escaped; the Codex form is plain UTF-8. The Codex form also carries each option's explanation inside the question text (its options are bare labels); the labels are identical in both forms, so the **Write:** lines map either. Don't re-type it, don't re-encode it, don't "fix" it. (Why the machine holds the strings: re-typing them corrupted single Korean characters in two separate runs — `가벼운`→`가버운`, `나뉩니다`→`나뉜니다` — by hand-encoding `\uXXXX` codepoints; a "copy, don't compose" warning stopped neither. Pre-escaped ASCII leaves no encoding step to get wrong.)
 > - There is **no** separate preamble to write and **no** rephrasing — each question's explanation lives inside its text, so it shows with the buttons. Don't also write a chat preamble.
 > - **Only when the confirmed language is not Korean do you translate**: decode the payload and translate faithfully — same meaning, same structure, same option order (recommended first).
 > - **`Write:`** lines are instructions to *you* (how to fill config) — never shown to the user. (Q1 — language — is the one you compose, since it depends on the detected language.)
@@ -18,20 +18,35 @@ Detect first: `node .grovespec/bin/grovespec.mjs locale` → a code (`ko`/`en`/�
 - Empty → no default; ask outright *"어느 언어로 진행할까요?"* with word options (**English · 한국어 · 日本語 · *(Other)***). **Never** silently English.
 - **Show the word, store the code:** map the chosen word back to its code → `config.language` (한국어→`ko` · English→`en` · 日本語→`ja` · …); for a free-form *Other*, resolve the name to its code (fall back to the written name if you can't). Later skills read the code, not the word.
 
-## Q2 — Review repetition → `verify.find_streak` + `review.find_streak`
-Question + options = `interview` payload `[0]` — how many CONSECUTIVE no-new-must-fix waves end the problem hunt (finding a new must-fix resets the count; what blocks vs. what is merely recorded is fixed by category and is not asked).
+## Q2 — How often to ask → `disposition.ask`
+Question + options = `interview` payload `[0]` — how often a product decision stops for the person (`FORMATS.md` *Three kinds of decision*: risky ones are always asked, GroveSpec's own never).
 
-**Write:** the number the chosen label starts with (2 · 1 · 3) to **both** `verify.find_streak` and `review.find_streak` (they differ only if the user asks). `review.plan_streak` keeps the template default (2) unless the user asks.
+**Write:** 중요한 결정만 → `decisions` · 세부도 하나하나 → `details` · 거의 알아서 → `auto` · 맡기기 → `decisions`.
 
-## Q3 — Reviewer models → `verify.models` / `review.models`
-Question + options = `interview` payload `[1]` — one model for every reviewer, or a stronger model on the deep-reasoning lenses only.
+## Q3 — Problems found along the way → `disposition.found`
+Question + options = `interview` payload `[1]` — what happens to a problem found outside the work at hand (a must-fix in the target is fixed whatever the answer).
 
-**Write:** option 1 (all-same) → leave `models` empty (every reviewer inherits the session model). Option 2 (split) → enable the recommended `models` split in both `verify` and `review`.
+**Write:** 기록만 하고 나중에 고르기 → `record` · 관련된 것은 같이 고치기 → `related` · 적극적으로 고치기 → `proactive` · 맡기기 → `record`.
 
-## Q4 — Edit-routing hook → `grovespec hooks install|remove`
-Question + options = `interview` payload `[2]` — install the advisory routing hook: on each edit to the product (code and resources — anything outside GroveSpec's own files) it injects which node owns the file and whether the edit touches that node's Contract surface, and flags an edit made outside any GroveSpec step while the milestone is open. Never blocks; registered in **this project's** `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex) only; silenced by one config line, removed by one command.
+## Q4 — Cost or thoroughness → `disposition.rigor` + the streaks
+Question + options = `interview` payload `[2]`.
 
-**Write:** install → run **`node .grovespec/bin/grovespec.mjs hooks install`** — the runtime merges the entry into both files (**never edit them by hand**). Each host then gates the new hook on the user's review — Claude Code asks at the next session; Codex runs it only once the project is trusted and the hook is approved in `/hooks`, and says nothing until then, so tell the user. That review is part of the install, not an error. Don't install → run `… hooks remove` too (with nothing registered it changes no hook file; a hook file it cannot read is refused — tell the user and go on). Either command also restores a `.grovespec/.gitignore` the bundle arrived without. **Reconfigure re-asks this** — re-running init is how the hook is toggled.
+**Write:** 균형 → `balanced` · 가볍게 → `light` · 꼼꼼하게 → `thorough` · 맡기기 → `balanced`. Then derive one number N — never asked — and write it to `verify.find_streak`, `review.find_streak` and `review.plan_streak`:
+- `light` → 1
+- `balanced` → 1 if the model running init is the Claude 5.5 generation or newer (or an equivalent current frontier model), else 2
+- `thorough` → 2
+
+Never write `models`: every reviewer inherits the session model (a `models` block already in config was set by hand and stays). N is a default, not a lock — a person may edit the numbers in config. A target at `full` level runs a find streak of at least 2 whatever config says (grovespec-review and grovespec-verify apply it). **Reconfigure re-asks Q2–Q4** and re-derives N; when it differs from the number in config, say the old and the new.
+
+## Q5 — Edit-routing hook → `grovespec hooks install|remove`
+Question + options = `interview` payload `[3]` — install the advisory routing hook: on each edit to the product (code and resources — anything outside GroveSpec's own files) it injects which node owns the file and whether the edit touches that node's Contract surface, and flags an edit made outside any GroveSpec step while the milestone is open. Never blocks; registered in **this project's** `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex) only; silenced by one config line, removed by one command.
+
+**Write:** install or 맡기기 → run **`node .grovespec/bin/grovespec.mjs hooks install`** — the runtime merges the entry into both files (**never edit them by hand**). Each host then gates the new hook on the user's review — Claude Code asks at the next session; Codex runs it only once the project is trusted and the hook is approved in `/hooks`, and says nothing until then, so tell the user. That review is part of the install, not an error. Don't install → run `… hooks remove` too (with nothing registered it changes no hook file; a hook file it cannot read is refused — tell the user and go on). Either command also restores a `.grovespec/.gitignore` the bundle arrived without. **Reconfigure re-asks this** — re-running init is how the hook is toggled.
+
+## Q6 — Structure profile → `profile` (greenfield only)
+Question + options = `interview` payload `[4]`, in a second call — asked only when there is no code yet. Brownfield and reconfigure ask nothing here: the survey records the layout the code already has (`code-to-tree.md` §7) and `profile` stays empty.
+
+**Write:** 웹 서비스 → `web-service` · 명령줄 도구 → `cli` · 라이브러리 → `library` · 맡기기 → leave `profile: ""` (plan #0 picks it from the brief once explore has run, and says why in one line). A free-form answer ("a game", "a desktop app") → the closest profile, the difference noted for plan #0 to list as a deviation. init writes no structure itself: plan #0 writes `conventions.md` `### Structure` from the profile once the stack is known (`grovespec-plan` `spec-to-tree.md` §5).
 
 ## Not a question — the test command (`review.test`) is auto-detected
 The command that runs the project's tests is **mechanically determined by the stack** (Python → `pytest`, Node → `npm test`/`node --test`, Rust → `cargo test`, a `Makefile` target, …) — so it is **not** put to the human; making someone pick a derivable value is making them do the tool's job. Handle it automatically:

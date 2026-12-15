@@ -248,10 +248,12 @@ function resultSubjectPath (P, target) {
   const task = rel(P.taskPath(target))
   const changelog = rel(P.changelogPath(target))
   const review = rel(P.reviewDir)
-  if (task === null || changelog === null || review === null) return null
+  const issues = rel(P.issuesDir)
+  if (task === null || changelog === null || review === null || issues === null) return null
   const taskPath = `${prefix}${task}`
   const logPath = `${prefix}${changelog}`
   const reviewPath = `${prefix}${review}`
+  const issuesPath = `${prefix}${issues}`
   const runLockPath = `${prefix}.grovespec/run.lock`
   // An open work package's Tasks and Change Logs are the package's gate state (v0.30.0): its
   // nodes are sealed at one commit and approved one after another, and each approval writes
@@ -263,6 +265,10 @@ function resultSubjectPath (P, target) {
     // v0.28.0) — the entry approve and review write must not break the seal they record.
     if (file === taskPath || file === logPath || gateState.has(file)) return false
     if (file === reviewPath || file.startsWith(`${reviewPath}/`)) return false
+    // The backlog is a ledger, not reviewed input: a gate that records a problem outside
+    // its target writes an issue (disposition.found), and that write must not break the
+    // seal it sits beside.
+    if (file === issuesPath || file.startsWith(`${issuesPath}/`)) return false
     // The dispatcher creates this owner file before invoking every mutating command
     // and removes it afterward; it is runtime coordination, never reviewer input.
     if (file === runLockPath || file.startsWith(`${runLockPath}/`)) return false

@@ -1,6 +1,6 @@
 ---
 name: grovespec-init
-description: Sets up GroveSpec in a project — the fixed setup interview (language · review strength · reviewer models · routing hook) writes config, and on existing code it surveys the codebase into an all-`done` mapped tree + parked backlogs (findings·restructuring), ending at the survey fidelity gate. It records what IS; deciding what to build is grovespec-plan's (greenfield: init hands straight to plan #0). Use when the user wants to "start a new project with GroveSpec", "adopt GroveSpec in this codebase", "grovespec init", "reconfigure / change the review settings or language", or to "remove / uninstall GroveSpec / grovespec 제거" (→ §Uninstall — the ledger stays). Re-invoking init re-runs the setup interview and updates config (it does not recreate the project). To plan or lay the tree use grovespec-plan; to change a done node use grovespec-revise.
+description: Sets up GroveSpec in a project — the fixed setup interview (language · how often to ask · found problems · cost vs thoroughness · routing hook · greenfield structure profile) writes config, and on existing code it surveys the codebase into an all-`done` mapped tree + parked issues, ending at the survey fidelity gate. It records what IS; deciding what to build is grovespec-plan's (greenfield: init hands straight to plan #0). Use when the user wants to "start a new project with GroveSpec", "adopt GroveSpec in this codebase", "grovespec init", "reconfigure / change the review settings or language", or to "remove / uninstall GroveSpec / grovespec 제거" (→ §Uninstall — the ledger stays). Re-invoking init re-runs the setup interview and updates config (it does not recreate the project). To plan or lay the tree use grovespec-plan; to change a done node use grovespec-revise.
 ---
 
 # grovespec-init
@@ -26,24 +26,24 @@ Setup of a GroveSpec project: **it records what *is*** — config from a fixed i
 - **No code** → **greenfield**: §2, create the empty scaffolding (§4), and hand to `grovespec-plan` — init asks nothing about the product idea; the exploration is plan #0's.
 
 ### 2. Setup interview (the fixed questionnaire — ask before starting)
-Run the **fixed** interview in `references/setup.md` — **language** (confirm the detected locale) · **review repetition** (the no-new-finding streak) · **reviewer models** · **routing hook** (install into this project's `.claude/settings.json` and `.codex/hooks.json`, via the runtime) — and write the answers to `.grovespec/config.yaml`.
-- Ask **exactly those four questions, in order** — the strings, the order and the why live in `setup.md`; don't improvise, reorder or skip (the hook especially is asked, never silently installed).
+Run the **fixed** interview in `references/setup.md` — **language** (confirm the detected locale) · three **dispositions** (how often to ask · problems found along the way · cost vs thoroughness, from which the review streaks are derived) · **routing hook** (install into this project's `.claude/settings.json` and `.codex/hooks.json`, via the runtime) · on greenfield, the **structure profile** — and write the answers to `.grovespec/config.yaml`.
+- Ask **exactly those questions, in order** — the strings, the order and the why live in `setup.md`; don't improvise, reorder or skip (the hook especially is asked, never silently installed).
 - The **test command is not asked** — it's a derivable value, auto-detected per `setup.md`'s note (brownfield: §3; greenfield: the first `grovespec-review` derives it).
 
 ### 3. Brownfield survey (existing code only)
 Read and follow `references/code-to-tree.md` — read the code first and map it into the tree (even with docs present, code comes first: docs drift from code).
 - **The survey is a photograph, not a design**: the whole existing structure as an all-`done` tree, `origin: mapped`, **honest even if ugly** — a tangled module maps to a tangled node; inventing a clean structure the code doesn't have is falsifying the survey.
-- **Every mapped Task gets `refs: []`.** Its criterion is the code, even when the user brought reference docs. The explicit empty list records that this is intentionally no-ref; a doc↔code mismatch is parked in `findings.md` instead of turning the intent doc into the survey's truth.
-- **What's *wrong* goes beside the tree, not into it**: `findings.md` (node-level bugs · duplications · doc↔code mismatches) and `restructuring.md` (tree-level structural debt) — only if non-empty. `grovespec-plan` structures them into the next milestone; the tree itself stays what *is*.
+- **Every mapped Task gets `refs: []`.** Its criterion is the code, even when the user brought reference docs. The explicit empty list records that this is intentionally no-ref; a doc↔code mismatch becomes an issue instead of turning the intent doc into the survey's truth.
+- **What's *wrong* goes beside the tree, not into it**: one issue each (`grovespec issue add --source survey`) — bugs · duplications · doc↔code mismatches · structural debt. `grovespec-plan` offers them for a pick; the tree itself stays what *is*.
 - **Set `paths` in `.grovespec/config.yaml` to the existing layout** (e.g. `src`, `tasks`) so later searches hit the real dirs.
 - **Detect the test command** (`package.json` `scripts.test` / pytest config / `Makefile` / `cargo`·`go` layout / …) and write `review.test`. Leave it empty only if nothing is clearly detectable.
-- **conventions.md** — fill in the facts the code guarantees (terms · global rules) now (→ `code-to-tree.md` §7).
+- **conventions.md** — fill in the facts the code guarantees (terms · global rules · the layout as it is, under `### Structure`) now (→ `code-to-tree.md` §7). No profile is asked or applied; nothing moves.
 - **brief.md — from the survey, not from intent**: Scope = what the code *observably* does / doesn't (code-derived, so it stays on init's side of the truth split); Direction = the user's one-line why (the one thing to ask); Risks = what the survey saw. Later plans amend it as the scope actually changes.
 - If the user brought reference docs, keep the originals under `ref/` with a location map — originals are never edited.
 
 ### 4. Make the files
-- *Greenfield*: the empty scaffolding only — `docs/tasks/` dir, empty `tree.md`, empty `conventions.md` (headers per template). **No brief, no ref record, no Tasks** — those are plan #0's outputs. (`validate` treats the no-tree state as valid: the pre-plan state.)
-- *Brownfield*: `tree.md` + one `done`, `origin: mapped`, `refs: []` Task per node (per `code-to-tree.md`), `conventions.md` filled, backlogs if non-empty.
+- *Greenfield*: the empty scaffolding only — `docs/tasks/` dir, empty `tree.md`, empty `conventions.md` (headers per template; plan #0 fills `### Structure` from the profile). **No brief, no ref record, no Tasks** — those are plan #0's outputs. (`validate` treats the no-tree state as valid: the pre-plan state.)
+- *Brownfield*: `tree.md` + one `done`, `origin: mapped`, `refs: []` Task per node (per `code-to-tree.md`), `conventions.md` filled, the survey's issues.
 - Both: `.grovespec/config.yaml` from the template + the §2 answers.
 
 ### 5. Hand off
@@ -65,11 +65,10 @@ docs/                               docs/
   conventions.md   (empty headers)    conventions.md   facts the code guarantees
   tasks/           (empty dir)        tasks/           one Task per existing node (done, origin: mapped, refs: [])
                                       brief.md         from the survey (Scope = observed behavior)
-                                      findings.md      backlog: bugs·duplications·mismatches (only if non-empty)
-                                      restructuring.md backlog: structural debt (only if non-empty)
+                                      issues/          one ISSUE-N.md per problem the survey found
                                       ref/             brought-in originals (if any) + location map
 .grovespec/config.yaml — the §2 interview's answers (+ brownfield: paths · review.test)
 ```
 The greenfield brief and every ref *intent record* appear at plan #0 / plan #N — those are plan's outputs, written from intent, which is exactly why init doesn't write them.
 
-**Commit as `init: <summary>`** — the config, the hook registrations the interview installed (`.claude/settings.json` · `.codex/hooks.json`), and on brownfield everything the survey wrote (tree · mapped Tasks · brief · backlogs · ref). Run `grovespec validate` first: it names any GroveSpec file git still ignores and the fix — apply it and commit it with the rest. No `TASK-N: ` prefix ever (`FORMATS.md` "Commits").
+**Commit as `init: <summary>`** — the config, the hook registrations the interview installed (`.claude/settings.json` · `.codex/hooks.json`), and on brownfield everything the survey wrote (tree · mapped Tasks · brief · issues · ref). Run `grovespec validate` first: it names any GroveSpec file git still ignores and the fix — apply it and commit it with the rest. No `TASK-N: ` prefix ever (`FORMATS.md` "Commits").

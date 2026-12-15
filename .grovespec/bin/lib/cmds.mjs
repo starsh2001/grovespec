@@ -43,6 +43,15 @@ export const SCHEMA_KEYS = [
   'node.contract.max', 'node.ac.max'
 ]
 
+// The config keys with a closed set of values (written by init — grovespec-init
+// references/setup.md; read by the skills — FORMATS.md "config.yaml").
+const CONFIG_ENUMS = {
+  'disposition.ask': ['decisions', 'details', 'auto'],
+  'disposition.found': ['record', 'related', 'proactive'],
+  'disposition.rigor': ['light', 'balanced', 'thorough'],
+  profile: ['web-service', 'cli', 'library']
+}
+
 // A number the schema does not carry is a limit nobody agreed to — refuse to invent
 // one, and let the preflight's own "key missing" problem be the single report. The
 // key is spelled at the CALL site, never passed in: doccheck pins the roster above
@@ -90,6 +99,16 @@ export function cmdValidate (P) {
   for (const m of P.pathProblems) prob(`${P.configPath}  ${m}`)
   for (const m of P.duplicateKeyProblems()) prob(m)
   for (const m of P.frontmatterProblems()) prob(m)
+  // The init answers (dispositions · structure profile): a value no skill reads would
+  // silently act as the default. Absent or empty is fine — older projects predate them.
+  {
+    const unq = s => s.replace(/^(["'])(.*)\1$/, '$2')
+    for (const [key, allowed] of Object.entries(CONFIG_ENUMS)) {
+      const [parent, leaf] = key.includes('.') ? key.split('.') : [null, key]
+      const v = unq(parent ? cfgValue(P.configText, parent, leaf) : topValue(P.configText, leaf))
+      if (v !== '' && !allowed.includes(v)) prob(`${P.configPath}  ${key} '${v}' invalid → use ${allowed.join('|')}`)
+    }
+  }
 
   // --- per task file ---
   for (const f of P.taskFiles()) {
@@ -815,7 +834,7 @@ export function cmdValidate (P) {
   // is visibly not ignored — the whole-project case and an unanswering git are named above.
   if (repo && ignoredState(P.root) === 'no') {
     const relp = p => p.startsWith(`${P.root}/`) ? p.slice(P.root.length + 1).replace(/\/+$/, '') : null
-    const own = ['.grovespec', ...[P.tasksDir, P.treePath, P.briefPath, P.convPath, P.refDir, P.findingsPath, P.restructuringPath, P.reviewDir]
+    const own = ['.grovespec', ...[P.tasksDir, P.treePath, P.briefPath, P.convPath, P.refDir, P.issuesDir, P.findingsPath, P.restructuringPath, P.requestsPath, P.reviewDir]
       .map(relp).filter(p => p !== null && p !== '')]
     for (const tree of ['.claude', '.agents']) if (existsSync(`${P.root}/${tree}/skills`)) own.push(`${tree}/skills/grovespec-*`)
     const ig = ignoredUnder(P.root, [...new Set(own)])
@@ -1239,10 +1258,11 @@ export function cmdStatus (P, json = false) {
   return 0
 }
 
-// "followups 2 · findings 1 · restructuring 1" — zero components omitted.
+// "followups 2 · issues 3 · findings 1" — zero components omitted.
 function backlogLine (b) {
   const parts = []
   if (b.followups) parts.push(`followups ${b.followups}`)
+  if (b.issues) parts.push(`issues ${b.issues}`)
   if (b.findings) parts.push(`findings ${b.findings}`)
   if (b.restructuring) parts.push(`restructuring ${b.restructuring}`)
   if (b.requests) parts.push(`requests ${b.requests}`)
@@ -1297,11 +1317,20 @@ export function cmdFollowups (P, n = '') {
     say(`${g === 'routed' ? 'routed must-fix' : g} — ${why} (${group.length})`)
     for (const f of group) say(line(f))
   }
+  // Open issues — the board's backlog. A request the person put off goes first: it reached
+  // the plan by their answer, not by a reviewer parking it.
+  const open = P.openIssues()
+  const asked = i => /^request\b/i.test(i.source)
+  const issues = [...open.filter(asked), ...open.filter(i => !asked(i))]
+  if (issues.length) {
+    say(`issues — open on the board (${P.issuesDir}/), worked only on your pick; requests first (${issues.length})`)
+    for (const i of issues) say(`  ${pad(i.id, 10)} ${pad(`[${[i.type, i.severity].filter(Boolean).join(' · ') || '(unclassified)'}]`, 22)} ${pad(i.source.split(/\s+/)[0] || '-', 9)} ${i.title}`)
+  }
   const b = P.backlogCounts()
   if (b.findings) say(`findings backlog: ${b.findings} unchecked (${P.findingsPath})`)
   if (b.restructuring) say(`restructuring backlog: ${b.restructuring} unchecked (${P.restructuringPath})`)
   if (b.requests) say(`requests backlog: ${b.requests} unchecked — set aside for the next milestone (${P.requestsPath})`)
-  if (b.total === 0) { say('no parked work — every followups list is empty, no backlog items'); return 0 }
+  if (b.total === 0) { say('no parked work — every followups list is empty, no open issue, no backlog items'); return 0 }
   say(`total: ${backlogLine(b)} — grovespec-plan structures these into the next milestone; nothing here is worked without your pick`)
   return 0
 }
@@ -1361,31 +1390,48 @@ export function cmdLang (P) {
 }
 
 // ===================== interview =====================
-// The fixed setup questionnaire (Q2 find streak · Q3 models) as a paste-ready AskUserQuestion
-// payload. The runtime owns these strings because an agent re-typing them into tool-call
+// The fixed setup questionnaire (Q2 ask · Q3 found · Q4 rigor · Q5 hook · Q6 structure
+// profile, greenfield only) as a paste-ready question-tool payload. The runtime owns these
+// strings because an agent re-typing them into tool-call
 // JSON corrupted single characters twice (proof runs #1·#3: 가벼운→가버운, 나뉩니다→나뉜니다)
 // by hand-encoding \uXXXX codepoints — so the Claude form is pre-escaped pure ASCII: pasting
 // it verbatim has no encoding step left to get wrong (the Codex form below is plain UTF-8,
 // for a reason of its own). Q1 (language) is composed from the
-// detected locale instead — see grovespec-init references/setup.md.
+// detected locale instead — see grovespec-init references/setup.md. Every question ends with
+// the same delegate option, so one Write: rule maps it ("let GroveSpec choose").
+const DELEGATE = '맡기기 — GroveSpec이 고르기'
 const INTERVIEW = [
   {
-    question: '**재검토 횟수 — 문제 찾기를 언제 끝낼까요?**\n\nGroveSpec은 스펙과 코드를 여러 AI가 반복해서 검토해 문제를 찾아요. 무엇을 반드시 고칠지는 문제의 종류로 정해져 있어요.\n\n- **반드시 수정:** 실행 불가 · 요구사항 미충족 · 일반 사용 버그 · 손쉬운 오남용 · 보안 구멍\n- **기록만:** 개선점 · 사용에 지장 없는 버그\n\n여기서 정하는 건 하나예요. **새로운 필수 수정 문제가 연속 몇 번 안 나와야 탐색을 끝낼까요?** 횟수가 클수록 꼼꼼하지만 그만큼 느리고 비싸요.',
-    header: '재검토 횟수',
+    question: '**얼마나 자주 물을까요?**\n\n만들다 보면 정할 일이 계속 생겨요. 화면에 무엇을 보여 줄지, 애매한 요구를 어떻게 읽을지 같은 것들이요.\n\n- **늘 물어요:** 데이터 삭제 · 보안 · 되돌릴 수 없는 일은 무엇을 고르든 꼭 여쭤봐요.\n- **묻지 않아요:** 기록 형식이나 검토 진행 같은 GroveSpec 내부 일은 알아서 정하고 기록으로 남겨요.\n\n그 사이의 제품 결정을 **얼마나 자주 여쭤볼까요?**',
+    header: '묻는 빈도',
     multiSelect: false,
     options: [
-      { label: '2 — 연속 2회 무발견 (추천)', description: '새 필수 문제가 두 번 연속 안 나오면 목록 확정. 발견율과 비용의 균형이 맞는 기본값.' },
-      { label: '1 — 연속 1회', description: '한 번 조용하면 바로 확정. 가장 빠르지만, 한 번의 운에 좌우될 수 있음.' },
-      { label: '3 — 연속 3회', description: '세 번 연속 조용해야 확정. 가장 꼼꼼하지만 가장 느리고 비쌈.' }
+      { label: '중요한 결정만 (추천)', description: '사용자가 보는 동작 · 범위 · 요구 해석처럼 결과를 바꾸는 결정만 물음. 같은 성격의 결정은 한 번에 묶어서 물음.' },
+      { label: '세부도 하나하나', description: '이름 · 기본값 · 순서 같은 작은 제품 선택까지 물음. 원하는 대로 다듬기 좋지만 질문이 많아짐.' },
+      { label: '거의 알아서', description: '추천안을 골라 진행하고, 무엇을 왜 골랐는지 기록함. 추천할 만한 답이 없는 질문과 위험한 결정에서만 멈춤.' },
+      { label: DELEGATE, description: '잘 모르겠으면 이것. 추천값(중요한 결정만)으로 정함.' }
     ]
   },
   {
-    question: "**리뷰어 모델 — 검토 AI를 어떻게 둘까요?**\n\n그 검토는 여러 AI가 서로 다른 관점으로 나눠서 해요. 한쪽은 '결과가 맞나'를, 다른 쪽은 '보안 구멍은 없나'를 봐요. AI는 똑똑할수록 더 잘 잡지만 그만큼 비싸요.\n\n**검토 AI를 전부 같은 걸로 둘까요, 아니면 깊이 파고드는 쪽만 더 센(비싼) 걸로 올릴까요?**",
-    header: '리뷰어 모델',
+    question: '**하다가 발견한 문제는 어떻게 할까요?**\n\n작업하다 보면 지금 하는 일과 상관없는 문제가 눈에 띄어요. 다른 기능의 버그, 고치면 좋을 구조, 빠진 테스트 같은 것들이요.\n\n- **그대로예요:** 지금 작업 대상에서 나온, 반드시 고칠 문제는 무엇을 고르든 고쳐요.\n\n작업 대상 밖에서 발견한 문제를 **기록해 두고 나중에 고를까요, 이번에 같이 고칠까요?** 많이 고칠수록 한 번의 작업이 커지고 비용도 늘어요.',
+    header: '발견한 문제',
     multiSelect: false,
     options: [
-      { label: '전부 같은 AI로', description: '검토 AI 전부 지금 이 대화에서 쓰는 모델 그대로. 따로 설정 없이 바로 됨. 단, 지금 비싼 모델(Opus 등)을 쓰고 있다면 검토 비용도 높아짐 — 넓게 훑는 쪽은 싼 모델로도 충분하기 때문에, 그 경우엔 아래 혼합이 오히려 비용도 낮고 효율적임.' },
-      { label: '깊은 검토만 센 AI로', description: '넓게 훑는 쪽은 싼 AI, 깊이 파고드는 쪽만 더 똑똑하고 비싼 AI. 역할별로 필요한 만큼만 쓰므로 비용 대비 검토 품질이 가장 좋음. 다만 모델을 나눠 설정하고, 그 비싼 AI를 쓸 수 있어야 함.' }
+      { label: '기록만 하고 나중에 고르기 (추천)', description: '발견한 문제를 기록해 두고, 이번 작업은 요청한 범위만 함. 다음 계획 때 목록에서 골라 처리. 작업이 작고 예측하기 쉬움.' },
+      { label: '관련된 것은 같이 고치기', description: '이번 작업이 건드리는 코드에 있는 문제는 함께 고침. 나머지는 기록만. 작업이 조금 커짐.' },
+      { label: '적극적으로 고치기', description: '눈에 띈 문제를 이번 작업에서 되도록 함께 고침. 코드가 빨리 정돈되지만 작업이 커지고 시간과 비용이 늘어남.' },
+      { label: DELEGATE, description: '잘 모르겠으면 이것. 추천값(기록만 하고 나중에 고르기)으로 정함.' }
+    ]
+  },
+  {
+    question: '**비용과 꼼꼼함 중에서는 어느 쪽에 무게를 둘까요?**\n\nGroveSpec은 만든 코드를 여러 AI가 처음 보는 눈으로 검토해 문제를 찾아요. 검토를 여러 번 돌릴수록 놓치는 문제가 줄지만, 그만큼 시간과 비용이 늘어요.\n\n- **그대로예요:** 보안에 닿거나 여러 곳이 기대는 큰 변경은 무엇을 고르든 두 번 이상 확인해요.\n\n평소 검토를 **얼마나 꼼꼼하게 할까요?**',
+    header: '꼼꼼함',
+    multiSelect: false,
+    options: [
+      { label: '균형 (추천)', description: '지금 쓰는 AI 모델에 맞춰 검토 횟수를 정함. 최신 모델이면 한 번, 그 이전 모델이면 두 번. 대부분의 프로젝트에 맞는 기본값.' },
+      { label: '가볍게', description: '검토가 한 번 조용하면 끝냄. 가장 빠르고 쌈. 작은 도구나 실험용 프로젝트에 맞음.' },
+      { label: '꼼꼼하게', description: '새 문제가 두 번 연속 안 나와야 검토를 끝냄. 놓치는 문제가 가장 적지만 가장 느리고 비쌈. 돈이나 개인 정보를 다루는 프로젝트에 맞음.' },
+      { label: DELEGATE, description: '잘 모르겠으면 이것. 추천값(균형)으로 정함.' }
     ]
   },
   {
@@ -1394,7 +1440,19 @@ const INTERVIEW = [
     multiSelect: false,
     options: [
       { label: '설치 (추천)', description: '수정하는 순간에 라우팅 판단 재료가 주입됨 — 에이전트가 계약 변경을 놓칠 확률이 줄어듦. 다음 세션에서 호스트가 새 프로젝트 훅의 승인을 한 번 물어봄(정상 절차).' },
-      { label: '설치 안 함', description: '훅 없이 사후 감지(fresh)만으로 운영. 나중에 마음이 바뀌면 grovespec hooks install 한 줄.' }
+      { label: '설치 안 함', description: '훅 없이 사후 감지(fresh)만으로 운영. 나중에 마음이 바뀌면 grovespec hooks install 한 줄.' },
+      { label: DELEGATE, description: '잘 모르겠으면 이것. 추천값(설치)으로 정함.' }
+    ]
+  },
+  {
+    question: '**어떤 종류의 프로그램을 만드나요?**\n\n종류에 따라 GroveSpec의 표준 폴더 구조가 정해져요. 기능별 코드, 그 코드를 따라가는 테스트, 문서 · 리소스 · 스크립트를 둘 자리가 프로젝트마다 달라지지 않게 하려는 거예요.\n\n- **바꿀 수 있어요:** 다르게 두고 싶은 부분을 말씀하시면 그 차이만 기록해요.\n- **새 프로젝트에서만 물어요:** 이미 코드가 있으면 지금 구조를 그대로 따라요.\n\n**어떤 구조로 시작할까요?**',
+    header: '구조',
+    multiSelect: false,
+    options: [
+      { label: '웹 서비스', description: '브라우저나 앱이 접속하는 서버 · 웹 앱. 기능 모듈, API 진입점, 화면, 정적 리소스, 배포 설정의 자리가 정해져 있음.' },
+      { label: '명령줄 도구', description: '터미널에서 실행하는 프로그램. 명령별 모듈, 실행 진입점, 리소스, 패키징 설정의 자리가 정해져 있음.' },
+      { label: '라이브러리', description: '다른 프로그램이 가져다 쓰는 코드 묶음. 공개 API와 내부 구현의 경계, 예제, 배포 패키지의 자리가 정해져 있음.' },
+      { label: DELEGATE, description: '잘 모르겠으면 이것. 무엇을 만들지 정리하는 다음 단계(계획)에서 그 내용을 보고 고르고, 고른 이유를 한 줄로 알려 드림.' }
     ]
   }
 ]

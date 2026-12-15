@@ -8,3 +8,6 @@
 {Global constraints. Cross-cutting *rules* go here too (shared *code* becomes a node — Principle 3).}
 - {e.g. amounts are tax-inclusive, in whole won}
 - {e.g. every screen checks auth before showing data}
+
+### Structure
+{Where code · tests · docs · resources · scripts · deploy files go, how modules split, where shared code goes. Greenfield: from the structure profile (.grovespec/templates/profiles/<config profile>.md) for this stack, then a "Deviations" list of what the person changed. Brownfield: the layout as found.}

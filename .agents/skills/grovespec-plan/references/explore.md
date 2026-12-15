@@ -77,7 +77,7 @@ Both are thrown away as code; what they settled goes into the record this pass w
 Write the full spec to `{paths.ref}/spec.md` (or a descriptive name). Once written it's a **frozen intent record** — the ref series rule (FORMATS): a later plan adds a new *dated* record naming what it supersedes; nobody edits an old one. Build divergences are recorded in Change Logs, and a wrong *intent* is a re-`explore` in a new record, not a ref edit. Organized by feature area, in `config.language`, with gaps explicitly marked. Enough detail that `spec-to-tree.md` can place the tree and `grow` can later detail each node's contract from it.
 
 ### 2. The brief → brief.md
-Compress the direction into `brief.md` (template `.grovespec/templates/brief.md`): **Direction** (2-3 sentences) · **Scope** (Does / Doesn't) · **Risks** (where it might break). Short, plain, in `config.language`. The brief is the overview; the detailed spec is the body.
+Compress the direction into `brief.md` (template `.grovespec/templates/brief.md`): **Direction** (2-3 sentences) · **Scope** (Does / Doesn't) · **Risks** (where it might break, with their `### Invariants` — plan step 3). Short, plain, in `config.language`. The brief is the overview; the detailed spec is the body.
 
 ## When done
 Return to `grovespec-plan`'s flow — plan reads `spec-to-tree.md` to map the detailed spec into the full tree of all-`sketch` Tasks (structure now; per-node contracts come later, when `grovespec-grow` details each sketch), and ends at the decomposition gate ("is this the right decomposition?") before the build starts.

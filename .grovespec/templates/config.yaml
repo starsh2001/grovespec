@@ -10,6 +10,21 @@ version: 1
 # Set once at init: match existing docs if any, otherwise the language the user works in. en | ko | ja | ...
 language: en
 
+# Disposition — how this project wants to be asked and how hard to check. init asks it in
+# plain words (re-run init to change it); absent → the defaults below (older projects).
+disposition:
+  ask: decisions     # how often a product decision stops for you: decisions (only the real ones) | details (smaller
+                     #   choices too) | auto (take the recommended option, record why). Risky ones are always asked.
+  found: record      # a problem found outside the work at hand: record (backlog, picked at a later plan) |
+                     #   related (fixed with the change when it sits in code the change touches) | proactive (fixed
+                     #   with the change when the change can carry it). A must-fix in the target is fixed whatever this says.
+  rigor: balanced    # cost vs thoroughness: light | balanced | thorough — init derives the streaks below from it.
+
+# Structure profile — the standard layout conventions.md's Structure is drawn from
+# (templates/profiles/<name>.md). Greenfield only: brownfield maps the layout it finds and
+# leaves this empty. web-service | cli | library | "" (not chosen yet — plan #0 picks it).
+profile: ""
+
 # Only the paths (locations) are changeable. The structure is fixed.
 # Every path below is a RELATIVE path inside the project, spelled the way the
 # filesystem spells it (case included). Absolute · drive-relative (C:src) · '..'
@@ -23,9 +38,10 @@ paths:
   conventions: docs/conventions.md
   tasks: docs/tasks/
   ref: docs/ref/
-  findings: docs/findings.md          # brownfield backlog — node-level bugs·duplications·doc↔code mismatches. Optional: created only if non-empty.
-  restructuring: docs/restructuring.md # brownfield backlog — tree-level structural debt. Optional: created only if non-empty.
-  requests: docs/requests.md          # interjected work put off to the next milestone (FORMATS.md "Interjected work"). Optional.
+  issues: docs/issues/                # the backlog — one ISSUE-N.md per found problem or put-off request (FORMATS.md "Issues")
+  findings: docs/findings.md          # legacy backlog files — no step writes them; read only by `grovespec migrate issues`
+  restructuring: docs/restructuring.md #   and by the backlog counts, until that migration has run
+  requests: docs/requests.md          #   (an older project's paths, kept so they resolve)
   src: src/                 # where implemented code goes
   tests: tests/             # where tests go
   review: .grovespec/review/  # cold-review state (<id>.verify.yaml + <id>.review.yaml per node)
@@ -41,10 +57,13 @@ verify:
   find_streak: 2     # N — find closes after N CONSECUTIVE waves that confirm no NEW must-fix
                      # finding (a new one resets the counter to 0; re-finds and record-only
                      # items don't count either way — reviewers.md §The cycle).
+                     # Derived at init from disposition.rigor and the model (light 1 · balanced 1 on a
+                     # Claude 5.5-generation or newer model, else 2 · thorough 2) — a default, editable by
+                     # hand. A target at `full` level runs at least 2 whatever this says.
   max_rounds: 30     # the escalation trigger on FIND waves, not the terminator — the CYCLE ends when
                      # the find streak is met and every confirmed must-fix item is closed.
-  # Reviewer model — OPTIONAL. Omit → every reviewer inherits the session model (the portable default).
-  # RECOMMENDED split if you customize: keep the broad finders on a cheap model (they drive recall), and lift only
+  # Reviewer model — OPTIONAL, never written by init. Omit → every reviewer inherits the session model.
+  # A split if you customize: keep the broad finders on a cheap model (they drive recall), and lift only
   # the deepest-reasoning lens to a stronger one (it sets the ceiling). Use model ids your host accepts:
   # models:
   #   default: <fast-model-id>       # finder breadth — consumer-impersonator · gap-finder · non-expert · breaker
@@ -64,10 +83,11 @@ review:
   find_streak: 2     # N — same rule as verify: consecutive no-new-must-fix waves that end find.
   plan_streak: 2     # M — a fix PLAN is applied only after M consecutive clean cold reviews of
                      # that plan (editing the plan resets its counter — grovespec-fix).
+                     # Both derived at init like verify.find_streak (same value); editable by hand.
   max_rounds: 30     # the escalation trigger on FIND waves, not the terminator (reaching it is never a pass;
                      # a fix whose confirmation fails twice in a row escalates that item alone).
-  # Reviewer model — OPTIONAL. Omit → every reviewer inherits the session model (the portable default).
-  # RECOMMENDED split if you customize: cheap model for the broad finders (recall), a stronger one only on the
+  # Reviewer model — OPTIONAL, never written by init. Omit → every reviewer inherits the session model.
+  # A split if you customize: cheap model for the broad finders (recall), a stronger one only on the
   # lenses that need deep reasoning (ceiling). Use model ids your host accepts:
   # models:
   #   default: <fast-model-id>        # finder breadth — the-6-month-maintainer · breaker · test-quality

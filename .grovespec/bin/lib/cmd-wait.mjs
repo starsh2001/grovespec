@@ -13,8 +13,11 @@
 //   · a wait whose target went `done` no longer blocks (the value landed); the waiter
 //     resumes and formally resolves it — an unresolved entry is surfaced until then.
 // Ownership is never decided here: who DEFINES a value stays with the value's owner;
-// the ledger only decides who moves now. A value missing from a *done* contract is a
-// revise (reopen), not a wait — declaring against a done target is refused.
+// the ledger only decides who moves now. A value missing from a contract that already
+// passed its spec gate (`approved` onward, `done` included) is a revise (reopen), not a
+// wait — declaring against such a target is refused: the target's next step builds the
+// sealed spec as it stands, so the value never lands, and `next` would wake the target
+// into implement or review instead of the revise the waiter needs.
 //
 // Ledger: .grovespec/waits.yaml — top-level `waits:` block list, one live entry per
 // pair. It holds the CURRENT state, not the history: a re-declaration refreshes the
@@ -208,6 +211,11 @@ function declareWait (P, args) {
   // either the value is the declarer's own to define, or the dependency direction /
   // node boundary needs a revise.
   if (holdsShut(P, from, to)) { say(`${to} cannot serve this wait — its blocked_by/parent chain runs through ${from}, so the turn could never reach it. The value is either ${from}'s own to define, or the dependency direction is wrong (grovespec-revise)`); return 2 }
+  const toSt = P.statusOf(to)
+  if (['approved', 'implemented', 'reviewed', 'fixed'].includes(toSt)) {
+    say(`${to} is ${toSt} — its spec already passed its gate, so a value missing from it is a revise, not a wait (building the sealed spec never adds it): reopen ${to} draft through grovespec-revise${toSt === 'approved' ? '' : ' — that abandons its open cycle'}, then declare the wait`)
+    return 2
+  }
   const { entries, problems } = readWaits(P)
   for (const m of problems) say(m)
   if (problems.length) { say('the ledger is unreadable — a declaration on top of it would schedule blind; fix the lines above first'); return 2 }

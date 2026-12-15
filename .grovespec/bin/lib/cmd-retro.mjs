@@ -16,7 +16,7 @@
 // TERMINATION SAFETY: a retro's cold lenses never reopen a node and never block `done` — a
 // capable reviewer asked again always returns something, so a closing review that
 // could veto completion is a completion that never comes. Their must-fix findings are
-// written into the standing backlogs (findings.md / restructuring.md), which already
+// recorded as issues (grovespec issue add --source retro), which already
 // route the terminal to plan — the milestone stays closed; the NEXT milestone gains a reason
 // to open. The one exception is the close run (v0.29.0, user decision 2026-11-08): the
 // milestone's whole suite and its direct run, once, before the lenses — a run fails the
@@ -162,6 +162,6 @@ export function cmdRetro (P) {
   if (unset || (onHead && cr.exit === 0)) say(`next record: ${record} — grovespec-retro writes it (anchor = the HEAD its commit lands on top of)`)
   else if (onHead) say(`next record: none while the close run fails — reopen the node it points at and commit as retro #${o.n + 1}: close run failed — … (grovespec-retro §2)`)
   else say('next record: none yet — the close run passes on HEAD first (grovespec-retro §2)')
-  say('→ the close run comes first, and its failure reopens the node it points at; the cold lenses never reopen a node — their must-fix findings go to findings.md/restructuring.md for the next plan.')
+  say('→ the close run comes first, and its failure reopens the node it points at; the cold lenses never reopen a node — their must-fix findings become issues (grovespec issue add --source retro) for the next plan.')
   return 1
 }

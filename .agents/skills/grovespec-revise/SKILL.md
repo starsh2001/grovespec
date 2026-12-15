@@ -9,7 +9,7 @@ Changing a node that already **passed a gate** — a `done` node, or an `approve
 
 > **Language: read it first.** Read `language:` from `.grovespec/config.yaml` (or `node .grovespec/bin/grovespec.mjs lang`) and write **every** reply in that language. These files are English; your output is not.
 
-> **Decisions: recommend + leave a way out.** When you ask the user to decide (split·merge·move, how to change…): **mark your recommended option `(추천)`** — the structurally right one, not the smallest change (`FORMATS.md` "A decision, not a stage") — with a one-line why, and **always allow a free-form answer** (ask through the host's question tool — its *Other* is that answer; `FORMATS.md` "A decision, not a stage"). Don't force a closed pick.
+> **Decisions** follow `FORMATS.md` *Three kinds of decision*: the lane is GroveSpec's own (`amend` decides it); a product one (split·merge·move, how to change…) is asked per `disposition.ask` with a recommended option `(추천)` — the structurally right one, not the smallest change — a "delegate" option and a free-form answer.
 
 **Claim the node first:** `node .grovespec/bin/grovespec.mjs claim TASK-N revise` (a hotfix alignment claims the tree — §D) — non-zero = **stop** and report what it printed.
 
@@ -74,7 +74,7 @@ When a fix cannot wait for the cycle and the person says so (something broke in 
 4. **Commit as `align <sha7>: <summary>`** — every owner's edits in one commit (`align <sha7> <sha7>: …` for several hotfixes), instead of the `amend` or `revise` subject those lanes print. That commit closes the hotfix; a cycle it opened runs on under its own commits, its diff taking the hotfix in. Then release the tree: `grovespec claim release tree`.
 
 ## Where the batches come from — grovespec-plan
-The parked work (review-file `followups` · the brownfield backlogs `findings.md`/`restructuring.md` · `fresh` hand-edits) is **structured into milestones by `grovespec-plan`**, which clusters it, gets the human's disposition, and translates each kept item into exactly the changes above — a behavior change (A) arrives here as a reopen, a structural one as (B). A **single small item needs no plan**: come straight here. Check a backlog item off (or delete it) once its node is `done` again.
+The parked work (review-file `followups` · open issues · `fresh` hand-edits) is **structured into milestones by `grovespec-plan`**, which clusters it, gets the human's disposition, and translates each kept item into exactly the changes above — a behavior change (A) arrives here as a reopen, a structural one as (B). A **single small item needs no plan**: come straight here. An issue worked here gets Status `Done` once its node is `done` again; what the person puts off becomes one (`grovespec issue add --type improvement --source request`).
 
 ## Session
 Thin — read only the Task·relevant code of the node you're changing, and (when declaring candidates) just enough of each consumer to enumerate it.

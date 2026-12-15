@@ -256,7 +256,7 @@ export function cmdNext (P, auto) {
     // nodes (the launcher's startup-timeout dead-end had every ingredient recorded
     // in three Tasks and was found only by a whole-tree review after all gates were
     // green). A retro is owed when TASK- work landed since the last retro record;
-    // it never reopens anything — its must-fix findings land in the backlogs, which
+    // it never reopens anything — its must-fix findings land as issues, which
     // the plan routing below already reads.
     const ro = retroOwed(P)
     // An uncomputable owed-state must be SAID, never folded into "not owed" — a
@@ -274,7 +274,7 @@ export function cmdNext (P, auto) {
       say(`next: retro — every node is done, and ${ro.work.length} TASK commit(s) landed since ${ro.anchor === null ? 'the milestone began' : `retro-${ro.n}`}; the milestone owes its closing look before the next plan (grovespec-retro)`)
       return 0
     }
-    // Parked work (followups · the backlogs, interjected requests included · fresh hand-edits) routes to the
+    // Parked work (followups · open issues, put-off requests included · the legacy backlogs · fresh hand-edits) routes to the
     // next planning pass — the driver must never end silently on top of known work.
     // fresh is asked only here: the terminal is the one spot a hand-edit could
     // otherwise slip out of the loop for good.
@@ -289,13 +289,14 @@ export function cmdNext (P, auto) {
     // is CATEGORY, never kind — contract-gap + improvement is still record-only, while
     // a must-fix category routed as contract-gap is real pending work. Unclassified
     // legacy items are conservatively real work (a human must re-read them), as are
-    // the brownfield backlogs and fresh signals — in every mode.
+    // open issues, the legacy backlogs and fresh signals — in every mode.
     const unq = s => s.replace(/^(['"])(.*)\1$/, '$2').trim()
     const recordOnly = P.allFollowups().filter(f => RECORD_CATEGORIES.includes(unq(f.category))).length
     const fuWork = auto ? b.followups - recordOnly : b.followups
-    const parked = fuWork + b.findings + b.restructuring + b.requests
+    const parked = fuWork + b.issues + b.findings + b.restructuring + b.requests
     const parts = []
     if (fuWork) parts.push(`followups ${fuWork}`)
+    if (b.issues) parts.push(`issues ${b.issues}`)
     if (b.findings) parts.push(`findings ${b.findings}`)
     if (b.restructuring) parts.push(`restructuring ${b.restructuring}`)
     if (b.requests) parts.push(`requests ${b.requests}`)

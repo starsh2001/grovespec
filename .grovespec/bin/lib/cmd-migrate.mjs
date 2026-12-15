@@ -5,6 +5,10 @@
 //                       their own, <paths.tasks>/changelog/TASK-N.md; the section keeps
 //                       one link line. Every step and every cold reviewer reads the Task
 //                       whole, and the history had grown to 35-60% of it.
+//   migrate issues      (redesign phase 1) every unchecked `- [ ]` item in findings.md ·
+//                       restructuring.md · requests.md becomes an issue file under
+//                       <paths.issues>/; the old line reads `- [x] … → ISSUE-N`, so the old
+//                       files stay as closed history. One backlog, in the board's format.
 //
 // The one reader the anchors use (source-evidence changeLogOf) decides everything: which
 // lines are link lines, what the entries are, and the order the two places read in — a
@@ -25,7 +29,8 @@
 // for itself which lines may go.)
 import { mkdirSync } from 'node:fs'
 import { topValue } from './core.mjs'
-import { writeAtomic } from './project.mjs'
+import { writeAtomic, issueSection } from './project.mjs'
+import { allocateIssueIds, createIssueFile, issueText, ISSUE_SEVERITIES } from './cmd-issue.mjs'
 import { git, porcelainPaths, repoState, showPrefix, gitFailure } from './git.mjs'
 import { stepMark } from './cmd-claim.mjs'
 import { LINK_LINE, SourceEvidenceError, changeLogOf } from './source-evidence.mjs'
@@ -33,12 +38,27 @@ import { LINK_LINE, SourceEvidenceError, changeLogOf } from './source-evidence.m
 const say = s => process.stdout.write(s + '\n')
 
 export function cmdMigrate (P, what) {
-  if (what !== 'changelog') { say('usage: grovespec migrate changelog'); return 2 }
+  if (what === 'issues') return migrateIssues(P)
+  if (what !== 'changelog') { say('usage: grovespec migrate changelog|issues'); return 2 }
+  const stop = refusal(P, {
+    nothing: 'nothing was moved',
+    covers: 'moving the Change Logs now',
+    files: 'the Task files',
+    dirtyAt: `under ${P.tasksDir}/`,
+    scope: [`${P.tasksDir.slice(P.root.length + 1)}/`]
+  })
+  if (stop !== null) return stop
+  return migrateChangelog(P)
+}
 
+// The pre-refusals every migration shares — between steps, no seal awaiting its decision,
+// the files it rewrites committed (so the move is a commit of its own). null = go on.
+// `scope`: project-relative paths; one ending in '/' is a directory.
+function refusal (P, { nothing, covers, files, dirtyAt, scope }) {
   // Between steps only: a step mid-way may be writing these very files.
   const mark = stepMark(P.root)
   if (mark !== null) {
-    say(`a step is running in this checkout (${mark.step} ${mark.node}, since ${mark.since}) — migrate between steps; nothing was moved`)
+    say(`a step is running in this checkout (${mark.step} ${mark.node}, since ${mark.since}) — migrate between steps; ${nothing}`)
     return 2
   }
   // A seal awaiting its decision binds files this move rewrites: another node's Task is
@@ -48,25 +68,28 @@ export function cmdMigrate (P, what) {
     return topValue(t, 'status') === 'passed' && topValue(t, 'approved_by') === 'pending'
   })
   if (pending.length) {
-    say(`a sealed gate awaits its decision (${pending.map(f => f.slice(f.lastIndexOf('/') + 1)).join(', ')}) — moving the Change Logs now would change what that seal covers; decide it first (approve), then migrate; nothing was moved`)
+    say(`a sealed gate awaits its decision (${pending.map(f => f.slice(f.lastIndexOf('/') + 1)).join(', ')}) — ${covers} would change what that seal covers; decide it first (approve), then migrate; ${nothing}`)
     return 2
   }
-  // The move is one commit of its own; mixed into uncommitted Task edits it is not.
+  // The move is one commit of its own; mixed into uncommitted edits of its files it is not.
   const rs = repoState(P.root)
-  if (rs === 'broken') { say(`git did not answer (${gitFailure()}) — nothing was moved`); return 2 }
+  if (rs === 'broken') { say(`git did not answer (${gitFailure()}) — ${nothing}`); return 2 }
   if (rs === 'repo') {
     const prefix = showPrefix(P.root)
     const st = git(P.root, ['status', '--porcelain', '--untracked-files=all'])
-    if (prefix === null || !st.ok) { say('git status failed — whether the Task files are clean is unread; nothing was moved'); return 2 }
-    const under = `${prefix}${P.tasksDir.slice(P.root.length + 1)}/`
-    const dirty = st.out.split('\n').filter(Boolean).filter(l => porcelainPaths(l).some(p => p.startsWith(under)))
+    if (prefix === null || !st.ok) { say(`git status failed — whether ${files} are clean is unread; ${nothing}`); return 2 }
+    const hit = p => scope.some(s => s.endsWith('/') ? p.startsWith(`${prefix}${s}`) : p === `${prefix}${s}`)
+    const dirty = st.out.split('\n').filter(Boolean).filter(l => porcelainPaths(l).some(hit))
     if (dirty.length) {
-      say(`uncommitted changes under ${P.tasksDir}/ — commit or set them aside first, so the move is a commit of its own; nothing was moved:`)
+      say(`uncommitted changes ${dirtyAt} — commit or set them aside first, so the move is a commit of its own; ${nothing}:`)
       for (const l of dirty.slice(0, 10)) say(`  ${l}`)
       return 2
     }
   }
+  return null
+}
 
+function migrateChangelog (P) {
   const writes = []
   const moved = []
   const linkedOnly = []
@@ -117,6 +140,135 @@ export function cmdMigrate (P, what) {
   }
   if (linkedOnly.length) say(`linked ${linkedOnly.length} Task(s) whose section held no entries to their file (written by a later entry, or already there): ${linkedOnly.join(' · ')}`)
   say(`commit them as one change, apart from any step: migrate: Change Log moved to ${P.changelogDir().slice(P.root.length + 1)}/ (GroveSpec v0.28.0)`)
+  return 0
+}
+
+// ===================== migrate issues =====================
+// Every unchecked line the backlog count sees becomes one issue, and the line itself reads
+// `- [x] … → ISSUE-N`. What each legacy file means:
+//   findings      — section Bugs → bug; Duplications · Doc ↔ code → improvement; Source survey
+//   restructuring — improvement; Source survey
+//   requests      — improvement; Source request, its date kept
+// A leading `[high]`-style tag gives the severity, else medium. Proved before a byte is
+// written: each rewritten file differs from the old one only on the converted lines and
+// holds no unchecked item; each issue reads back with the fields it was given.
+const UNCHECKED = /^([ \t]*- )\[ \]([ \t]?)(.*?)(\r?)$/
+const TAG = new RegExp(`^\\[(${ISSUE_SEVERITIES.join('|')})\\][ \\t]*`, 'i')
+const DATE = /^([0-9]{4}-[0-9]{2}-[0-9]{2})[ \t]*(?:[—:-][ \t]*)?/
+
+function migrateIssues (P) {
+  const rel = p => p.slice(P.root.length + 1)
+  const legacy = [['findings', P.findingsPath], ['restructuring', P.restructuringPath], ['requests', P.requestsPath]]
+  const stop = refusal(P, {
+    nothing: 'nothing was written',
+    covers: 'converting the backlog now',
+    files: 'the backlog files',
+    dirtyAt: 'to the backlog files or the issues',
+    scope: [...legacy.map(([, p]) => rel(p)), `${rel(P.issuesDir)}/`]
+  })
+  if (stop !== null) return stop
+
+  const files = []
+  const refused = []
+  for (const [kind, path] of legacy) {
+    const text = P.read(path)
+    if (text === null) continue
+    const lines = text.split('\n')
+    const items = []
+    let section = ''
+    lines.forEach((raw, i) => {
+      const l = i === 0 ? raw.replace(/^﻿/, '') : raw
+      const h = /^##[ \t]+(.*?)[ \t]*\r?$/.exec(l)
+      if (h) { section = h[1]; return }
+      const m = UNCHECKED.exec(l)
+      if (m === null) return
+      const said = m[3].trim()
+      if (said === '') { refused.push(`${path}:${i + 1}: an empty item — write what it is, or delete it`); return }
+      let rest = said
+      const tag = TAG.exec(rest)
+      if (tag) rest = rest.slice(tag[0].length)
+      const date = kind === 'requests' ? DATE.exec(rest) : null
+      if (date) rest = rest.slice(date[0].length)
+      if (rest.trim() === '') rest = said
+      const where = kind === 'findings' && section !== '' ? `${rel(path)} § ${section}` : rel(path)
+      items.push({
+        i,
+        head: m[1],
+        gap: m[2],
+        said,
+        cr: m[4],
+        title: rest.length > 100 ? `${rest.slice(0, 100).replace(/\s+\S*$/, '')}…` : rest,
+        description: said,
+        severity: tag ? tag[1].toLowerCase() : 'medium',
+        type: kind === 'findings' && /bug/i.test(section) ? 'bug' : 'improvement',
+        source: kind === 'requests' ? `request — ${date ? `${date[1]} · ` : ''}${where}` : `survey — ${where}`,
+        nodes: [...new Set(said.match(/\bTASK-[0-9]+\b/g) ?? [])]
+      })
+    })
+    if (items.length) files.push({ path, text, lines, items })
+  }
+  if (refused.length) {
+    say('some backlog lines cannot become an issue — nothing was written; fix these by hand, then re-run:')
+    for (const r of refused) say(`  ${r}`)
+    return 2
+  }
+  const total = files.reduce((n, f) => n + f.items.length, 0)
+  if (total === 0) {
+    say(`nothing to convert — no unchecked item is left in ${legacy.map(([, p]) => rel(p)).join(' · ')}; the backlog is the issue files under ${P.issuesDir}/`)
+    return 0
+  }
+
+  // Render for a set of ids, then prove it. Proved once on placeholders before any id is
+  // issued (a refusal burns nothing), and again on the real ids before anything is written.
+  const render = ids => {
+    let k = 0
+    return files.map(f => {
+      const lines = [...f.lines]
+      const issues = f.items.map(it => {
+        const id = ids[k++]
+        lines[it.i] = `${it.i === 0 && f.lines[0].startsWith('﻿') ? '﻿' : ''}${it.head}[x]${it.gap}${it.said} → ${id}${it.cr}`
+        return { id, it, text: issueText(it) }
+      })
+      return { path: f.path, before: f, text: lines.join('\n'), issues }
+    })
+  }
+  const proof = out => out.every(o => {
+    const now = o.text.split('\n')
+    if (now.length !== o.before.lines.length) return false
+    const changed = new Set(o.issues.map(x => x.it.i))
+    if (!now.every((l, i) => changed.has(i) ? l.endsWith(`${o.before.items.find(it => it.i === i).said} → ${o.issues.find(x => x.it.i === i).id}${o.before.items.find(it => it.i === i).cr}`) : l === o.before.lines[i])) return false
+    if (now.some(l => /^(﻿)?[ \t]*- \[ \]/.test(l))) return false
+    return o.issues.every(({ it, text }) =>
+      issueSection(text, 'Status', true) === 'Open' && issueSection(text, 'Severity') === it.severity &&
+      issueSection(text, 'Type') === it.type && issueSection(text, 'Source') === it.source &&
+      issueSection(text, 'Description') === it.said && text.startsWith(`# ${it.title}\n`))
+  })
+  if (!proof(render(Array.from({ length: total }, (_, n) => `ISSUE-0${n}`)))) {
+    say('the conversion would not keep every backlog line as it was, with only its box ticked and its issue named — nothing was written')
+    return 2
+  }
+  const got = allocateIssueIds(P, total)
+  if (got.refused) { say(`cannot issue ids — ${got.refused}; nothing was written`); return 2 }
+  const out = render(got.ids)
+  if (!proof(out)) { say('the conversion did not prove out on the issued ids — nothing was written'); return 2 }
+  const taken = out.flatMap(o => o.issues).map(x => `${P.issuesDir}/${x.id}.md`).filter(p => P.read(p) !== null)
+  if (taken.length) { say(`already present: ${taken.join(' · ')} — another writer took these ids; nothing was written (re-run)`); return 2 }
+
+  mkdirSync(P.issuesDir, { recursive: true })
+  for (const o of out) {
+    for (const x of o.issues) {
+      if (createIssueFile(`${P.issuesDir}/${x.id}.md`, x.text) === 'exists') {
+        say(`${P.issuesDir}/${x.id}.md appeared while converting — stopped before rewriting ${o.path}; the issue files written so far stay (the old lines are still unchecked: delete those issues, then re-run)`)
+        return 2
+      }
+    }
+  }
+  for (const o of out) writeAtomic(o.path, o.text)
+  P.forget()
+  say(`converted ${total} backlog item(s) into issues under ${P.issuesDir}/:`)
+  for (const o of out) say(`  ${o.path}: ${o.issues.map(x => x.id).join(' · ')}`)
+  say('each old line now reads `- [x] … → ISSUE-N` — the old files stay as closed history')
+  say(`commit them as one change, apart from any step: migrate: backlog moved to ${rel(P.issuesDir)}/`)
   return 0
 }
 

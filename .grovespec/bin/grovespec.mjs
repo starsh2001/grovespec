@@ -24,8 +24,11 @@
 //              runs milestone.test (else review.test) as the close run and records it
 //              for retro, bound to HEAD (v0.29.0)
 //   fresh      out-of-band signals: src/tests changes that skipped the skills (report)
-//   followups  every parked non-blocking finding across all gate records + the brownfield
-//              backlogs — the aggregate surface grovespec-plan structures into the next milestone
+//   followups  every parked non-blocking finding across all gate records + the open issues
+//              (+ legacy backlog counts) — the aggregate surface grovespec-plan structures into the next milestone
+//   issue add --type bug|improvement --source <kind>[ — where] [--severity …] [--nodes …] <title…>
+//              a backlog issue: allocates ISSUE-N (scan + the shared floor, like id) and writes
+//              <paths.issues>/ISSUE-N.md in the board format; the description from --body or stdin
 //   source ID [coordinates…]  emit the assigned canonical ref-clause packet for a spec find round
 //              (--check: pin's packet checks on the cycle's find brief · --refresh: rebuild it after a Task edit)
 //   pin ID     bind the gate to the bytes: spec digest at approve, commit+digest at done
@@ -40,7 +43,7 @@
 //   tree       the id-only tree.md rendered with names + status
 //   lang       the project's reply/artifact language (config.language)
 //   locale     detect the OS language (for init); prints nothing if undetectable
-//   interview [claude|codex]  the fixed setup questions (init Q2–Q4) as a paste-ready
+//   interview [claude|codex]  the fixed setup questions (init Q2–Q6) as a paste-ready
 //              payload for that host's question tool (Claude: pre-escaped to pure
 //              ASCII; Codex: plain UTF-8) — re-typing them is how they got corrupted
 //   hooks install|remove|status  the advisory edit-routing hook's registration in
@@ -59,8 +62,9 @@
 //              `open` reopens a judged-touched one in the same command
 //   retro      the milestone's closing look: is a retrospective owed (TASK- work since the
 //              last retro record), plus the milestone measured — grovespec-retro's floor
-//   migrate changelog  move each Task's Change Log entries to their own file under
-//              <paths.tasks>/changelog/ (v0.28.0) — run once, between steps, then commit
+//   migrate changelog|issues  changelog: move each Task's Change Log entries to their own file under
+//              <paths.tasks>/changelog/ (v0.28.0); issues: turn every unchecked findings ·
+//              restructuring · requests item into an issue file — each run once, between steps, then commit
 //   version    the installed runtime's version (.grovespec/VERSION)
 //
 // Runtime: Node 18+, node builtins only — no package.json, no npm install.
@@ -93,13 +97,14 @@ import { cmdRecheck } from './lib/cmd-recheck.mjs'
 import { cmdClaim } from './lib/cmd-claim.mjs'
 import { cmdMigrate } from './lib/cmd-migrate.mjs'
 import { cmdPackage } from './lib/cmd-package.mjs'
+import { cmdIssue } from './lib/cmd-issue.mjs'
 
 const [cmd = '', arg = ''] = process.argv.slice(2)
 const rest = process.argv.slice(3)
 
 // The one spelling of the command surface (tests/doccheck.sh pins it against the
 // dispatch table, the header comment and README — edit them together).
-const USAGE = 'grovespec — validate | status [--json] | check [TASK-N] | next [--auto] | approve <TASK-N|tree> [--human] | reopen TASK-N draft|approved | reopen tree decomposition|fidelity | ratify TASK-N… | wait [resolve] TASK-A TASK-B <text…> | diff TASK-N|WP-N | files TASK-N | test [TASK-N|WP-N|milestone] | fresh | followups [TASK-N] | source TASK-N [file.md@4…|--check|--refresh] | pin <TASK-N|tree> | id | claim [list|<TASK-N|tree> [step]|end|release <TASK-N|tree>] | lang | locale | interview [claude|codex] | hooks install|remove|status | uninstall [--purge] | amend TASK-N [--simple <verdict>] | recheck [declare|close|open …] | retro | migrate changelog | package [add <model> TASK-…|drop WP-N] | impact TASK-N | tree | version\n'
+const USAGE = 'grovespec — validate | status [--json] | check [TASK-N] | next [--auto] | approve <TASK-N|tree> [--human] | reopen TASK-N draft|approved | reopen tree decomposition|fidelity | ratify TASK-N… | wait [resolve] TASK-A TASK-B <text…> | diff TASK-N|WP-N | files TASK-N | test [TASK-N|WP-N|milestone] | fresh | followups [TASK-N] | issue add --type bug|improvement --source <kind> [--severity …] [--nodes …] <title…> | source TASK-N [file.md@4…|--check|--refresh] | pin <TASK-N|tree> | id | claim [list|<TASK-N|tree> [step]|end|release <TASK-N|tree>] | lang | locale | interview [claude|codex] | hooks install|remove|status | uninstall [--purge] | amend TASK-N [--simple <verdict>] | recheck [declare|close|open …] | retro | migrate changelog|issues | package [add <model> TASK-…|drop WP-N] | impact TASK-N | tree | version\n'
 
 // The argv gate: an unknown flag or a surplus argument is a typo'd INTENTION and exits 2 —
 // `approve TASK-1 --humman` used to be silently accepted and recorded a MACHINE decision
@@ -127,7 +132,7 @@ if (AV[cmd] !== undefined) {
 // A refusal is exit 2 with the path: no wait, no automatic reclaim (lib/lock.mjs).
 // (id and claim write only the repository-shared state, under that state's own short
 // lock — lib/shared.mjs — so they are not in this table: run.lock is one checkout's.)
-const MUTATES = { approve: () => true, ratify: () => true, reopen: () => true, pin: () => true, test: () => arg !== '', wait: () => arg !== '', hooks: () => arg !== 'status', uninstall: () => true, amend: () => true, recheck: () => arg !== '', source: () => rest.includes('--refresh'), migrate: () => true, package: () => arg === 'add' || arg === 'drop' }
+const MUTATES = { approve: () => true, ratify: () => true, reopen: () => true, pin: () => true, test: () => arg !== '', wait: () => arg !== '', hooks: () => arg !== 'status', uninstall: () => true, amend: () => true, recheck: () => arg !== '', source: () => rest.includes('--refresh'), migrate: () => true, issue: () => arg === 'add', package: () => arg === 'add' || arg === 'drop' }
 
 // Commands that answer ABOUT the runtime or the environment, never about the project's
 // content — the four that stay reachable across a format boundary (a skewed project
@@ -203,6 +208,7 @@ if (badArg !== null) {
       case 'test': ec = cmdTest(new Project(), arg); break
       case 'fresh': ec = cmdFresh(new Project()); break
       case 'followups': ec = cmdFollowups(new Project(), arg); break
+      case 'issue': ec = cmdIssue(new Project(), rest); break
       case 'source': ec = cmdSource(new Project(), rest); break
       case 'pin': ec = cmdPin(new Project(), arg); break
       case 'lang': ec = cmdLang(new Project()); break

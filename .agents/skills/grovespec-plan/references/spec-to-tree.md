@@ -50,7 +50,7 @@ For each node, fill the Task **thinly**, `status: sketch`:
 ### 5. Write the tree · Tasks · conventions
 - **tree.md**: the full structure by id, all `sketch`. Indent = depth. **Sibling order is build order** — `next` builds in tree order, skipping what is blocked — so when the spec decides an order ("a minimal end-to-end path first, visuals after"), lay the siblings on that path first.
 - **tasks/**: one thinly-filled sketch Task per node (template/FORMATS format — all sections present, content thin), in `config.language`.
-- **conventions.md**: if the spec states cross-cutting rules (all amounts whole-won · every request authenticated · key terms), seed them now.
+- **conventions.md**: if the spec states cross-cutting rules (all amounts whole-won · every request authenticated · key terms), seed them now. Then `### Structure` under Common Rules, from `.grovespec/templates/profiles/<config profile>.md`: its rules plus the example tree of the stack the spec settled (only that one), in `config.language`. `profile` empty (delegated at init) → pick it from the brief now, write it to config, and say why in one line in the closing. A layout the person asked for that differs goes under *Deviations*, one line each; never invent a layout the profile doesn't give.
 
 ## When done
 Return to `grovespec-plan`'s flow — the sketch tree now goes through the **decomposition gate**:

@@ -194,9 +194,12 @@ export class Project {
     this.srcDir = cfg('src', 'src/')
     this.testsDir = cfg('tests', 'tests/')
     this.reviewDir = cfg('review', '.grovespec/review/')
+    // The backlog: one markdown file per issue, in a kanban board's issue format (redesign
+    // phase 1). The three file backlogs before it are legacy — still counted, read by
+    // `migrate issues`, never written by a step.
+    this.issuesDir = cfg('issues', 'docs/issues/')
     this.findingsPath = cfg('findings', 'docs/findings.md')
     this.restructuringPath = cfg('restructuring', 'docs/restructuring.md')
-    // Interjected work set aside for the next milestone (v0.24.0) — the third backlog.
     this.requestsPath = cfg('requests', 'docs/requests.md')
     // Read for its RULES, not its contents: nothing here opens ref/, but plan and grow
     // write the frozen intent records there. A path this runtime never validated could
@@ -209,26 +212,50 @@ export class Project {
     // changes vanish under "1 gate record(s) held out … nothing of this node to diff",
     // and no check said a word. The filter is only honest while the two regions are
     // disjoint — a containment is refused here rather than filtered wrongly there.
+    // ONE layout rule for every configured path, because every consumer that skips a
+    // GroveSpec-owned region (diff and the result seal skip review · issues; fresh and the
+    // hook skip all of them) is only honest while the regions are disjoint. The rule was
+    // first written for review alone, then an external review opened the same class three
+    // more times (v0.31.0: `issues: src/`, `issues: .grovespec/bin/`, `issues:` under
+    // `.grovespec/run.lock/` — deleted with the lock — and `ref: src/` hiding code from fresh).
+    //   · an owned path overlaps neither the product (src · tests) nor another owned path —
+    //     the product paths may overlap each other (tests inside src is a real layout);
+    //   · `.grovespec/` is the runtime's: no owned path but review lives there, and review
+    //     only in a subdirectory of its own, never in or around a runtime name. A runtime
+    //     file added under .grovespec/ joins RUNTIME_NAMES, or this rule has a hole.
     const asRel = p => p.slice(this.root.length + 1)
     const inside = (a, b) => a === b || a.startsWith(`${b}/`)
-    for (const [key, p] of [['tasks', this.tasksDir], ['tree', this.treePath], ['brief', this.briefPath],
-      ['conventions', this.convPath], ['src', this.srcDir], ['tests', this.testsDir],
-      ['findings', this.findingsPath], ['restructuring', this.restructuringPath], ['requests', this.requestsPath], ['ref', this.refDir]]) {
-      const r = asRel(this.reviewDir); const o = asRel(p)
-      if (inside(o, r) || inside(r, o)) {
-        this.pathProblems.push(`paths.review: '${r}' overlaps paths.${key}: '${o}' — everything under the review dir is held out of the cycle diff, so an overlap would hide ${key === 'src' || key === 'tests' ? 'real code' : `the ${key} artifact`} from the cold reviewers under a "gate record" count; give the review dir a region of its own`)
+    const product = [['src', this.srcDir], ['tests', this.testsDir]]
+    const owned = [['review', this.reviewDir], ['tasks', this.tasksDir], ['tree', this.treePath], ['brief', this.briefPath],
+      ['conventions', this.convPath], ['ref', this.refDir], ['issues', this.issuesDir],
+      ['findings', this.findingsPath], ['restructuring', this.restructuringPath], ['requests', this.requestsPath]]
+    const RUNTIME_NAMES = ['config.yaml', 'bin', 'schema', 'templates', 'VERSION', 'run.lock', 'packages.yaml',
+      'waits.yaml', 'candidates.yaml', '.gitignore', '.gitattributes', 'LICENSE', 'NOTICE', 'TRADEMARK.md']
+    const hides = (key, other) => other === 'src' || other === 'tests' ? 'real code' : `the ${other} artifact`
+    const overlapMsg = (a, ra, b, rb) => a === 'review'
+      ? `paths.review: '${ra}' overlaps paths.${b}: '${rb}' — everything under the review dir is held out of the cycle diff, so an overlap would hide ${hides(a, b)} from the cold reviewers under a "gate record" count; give the review dir a region of its own`
+      : `paths.${a}: '${ra}' overlaps paths.${b}: '${rb}' — GroveSpec holds its own regions out of what fresh, the hook, the cycle diff and the result seal check, so an overlap would hide ${hides(a, b)} from them; give paths.${a} a region of its own`
+    for (let i = 0; i < owned.length; i++) {
+      const [a, pa] = owned[i]; const ra = asRel(pa)
+      for (const [b, pb] of [...product, ...owned.slice(i + 1)]) {
+        const rb = asRel(pb)
+        if (inside(ra, rb) || inside(rb, ra)) this.pathProblems.push(overlapMsg(a, ra, b, rb))
       }
-    }
-    // Gate records may live below .grovespec, but never in or around the runtime's
-    // own control files. `review: .grovespec/` made config/bin/schema changes look like
-    // gate evidence and therefore disappear from resultSubjectPath/cmd-diff.
-    const reviewRel = asRel(this.reviewDir)
-    const controls = ['.grovespec/config.yaml', '.grovespec/bin', '.grovespec/schema', '.grovespec/templates', '.grovespec/VERSION']
-    for (const control of controls) {
-      if (inside(control, reviewRel) || inside(reviewRel, control)) {
-        this.pathProblems.push(`paths.review: '${reviewRel}' overlaps GroveSpec control path '${control}' — gate records cannot contain, or sit inside, runtime/config/schema paths because review filtering would hide control changes`)
-        break
+      if (a === 'review') {
+        for (const name of RUNTIME_NAMES) {
+          const c = `.grovespec/${name}`
+          if (inside(c, ra) || inside(ra, c)) {
+            this.pathProblems.push(`paths.review: '${ra}' overlaps GroveSpec control path '${c}' — gate records cannot contain, or sit inside, runtime/config/schema paths because review filtering would hide control changes`)
+            break
+          }
+        }
+      } else if (inside(ra, '.grovespec')) {
+        this.pathProblems.push(`paths.${a}: '${ra}' is inside .grovespec/ — that directory belongs to the runtime (its lock is deleted after every command, its files are held out of review); only paths.review may live there`)
       }
+      // Nor in the hosts' territory: fresh and the hook skip it whole, and uninstall deletes
+      // the skill bundles under it (`issues: .agents/skills/grovespec-backlog` lost its issues).
+      const host = HOST_PATHS.find(h => inside(ra, h))
+      if (host) this.pathProblems.push(`paths.${a}: '${ra}' is inside '${host}' — that belongs to git or an agent host (fresh and the hook skip it, uninstall removes GroveSpec's skills there); give paths.${a} a place in the project's own tree`)
     }
     this.#cache = new Map()
   }
@@ -434,16 +461,40 @@ export class Project {
     }
     return out
   }
-  // Unchecked `- [ ]` items in a backlog file (findings.md · restructuring.md · requests.md).
+  // Unchecked `- [ ]` items in a legacy backlog file (findings.md · restructuring.md · requests.md).
   backlogItemCount (p) {
     const t = this.read(p)
     if (t === null) return 0
     return splitLines(t).filter(l => /^[ \t]*- \[ \]/.test(l)).length
   }
-  // Everything parked for a later planning pass: followups + the brownfield backlogs.
-  // `routed` is the must-fix share of the followups — real defects parked for a contract
-  // change — counted apart so they never sink into the record list (measured: 8 among
-  // 990, one an easy abuse, unseen for two weeks).
+  // ---- issues (the backlog — one file each, a kanban board's issue format) ----
+  issueFiles () {                                        // ISSUE-N.md, by number
+    let names
+    try { names = readdirSync(this.issuesDir) } catch { return [] }
+    return names.filter(n => /^ISSUE-[0-9]+\.md$/.test(n))
+      .sort((a, b) => Number(a.slice(6, -3)) - Number(b.slice(6, -3)))
+      .map(n => `${this.issuesDir}/${n}`)
+  }
+  issueOf (file) {
+    const text = this.read(file) ?? ''
+    return {
+      id: file.slice(file.lastIndexOf('/') + 1, -3),
+      title: (splitLines(text).find(l => /^#[ \t]/.test(l)) ?? '').replace(/^#[ \t]+/, '').trim(),
+      status: issueSection(text, 'Status', true),
+      severity: issueSection(text, 'Severity'),
+      type: issueSection(text, 'Type'),
+      source: issueSection(text, 'Source'),
+      nodes: issueSection(text, 'Nodes').match(/\bTASK-[0-9]+\b/g) ?? []
+    }
+  }
+  // The open ones — Status `Open` — are the parked backlog a plan picks from.
+  openIssues () {
+    return this.issueFiles().map(f => this.issueOf(f)).filter(i => i.status.toLowerCase() === 'open')
+  }
+  // Everything parked for a later planning pass: followups + open issues + the legacy
+  // backlog files. `routed` is the must-fix share of the followups — real defects parked
+  // for a contract change — counted apart so they never sink into the record list
+  // (measured: 8 among 990, one an easy abuse, unseen for two weeks).
   backlogCounts () {
     const all = this.allFollowups()
     const followups = all.length
@@ -451,7 +502,8 @@ export class Project {
     const findings = this.backlogItemCount(this.findingsPath)
     const restructuring = this.backlogItemCount(this.restructuringPath)
     const requests = this.backlogItemCount(this.requestsPath)
-    return { followups, routed, findings, restructuring, requests, total: followups + findings + restructuring + requests }
+    const issues = this.openIssues().length
+    return { followups, routed, findings, restructuring, requests, issues, total: followups + findings + restructuring + requests + issues }
   }
 
   // What GroveSpec itself owns or a host keeps for itself, relative to the root: the
@@ -463,7 +515,7 @@ export class Project {
   ownPaths () {
     const rel = p => p.slice(this.root.length + 1)
     return ['.grovespec', rel(this.tasksDir), rel(this.treePath), rel(this.briefPath), rel(this.convPath),
-      rel(this.refDir), rel(this.findingsPath), rel(this.restructuringPath), rel(this.requestsPath),
+      rel(this.refDir), rel(this.issuesDir), rel(this.findingsPath), rel(this.restructuringPath), rel(this.requestsPath),
       rel(this.reviewDir), ...HOST_PATHS]
   }
 
@@ -599,6 +651,20 @@ export class Project {
       default: return '?'
     }
   }
+}
+
+// One section's first non-blank line. Status is read at its first heading (it sits above
+// the Description); the rest at their last, so a Description quoting a `## Severity` line
+// does not shadow the real one below it.
+export function issueSection (text, name, first = false) {
+  const lines = splitLines(text)
+  const re = new RegExp(`^##[ \\t]+${name}[ \\t]*$`, 'i')
+  const at = first ? lines.findIndex(l => re.test(l)) : lines.findLastIndex(l => re.test(l))
+  if (at === -1) return ''
+  for (let i = at + 1; i < lines.length && !/^##?[ \t]/.test(lines[i]); i++) {
+    if (lines[i].trim() !== '') return lines[i].trim()
+  }
+  return ''
 }
 
 export const HOST_PATHS = ['.git', '.gitignore', '.gitattributes', '.claude', '.codex', '.agents', '.vscode', '.idea', 'CLAUDE.md', 'AGENTS.md']

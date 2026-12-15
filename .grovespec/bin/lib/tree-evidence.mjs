@@ -1,6 +1,6 @@
 // The tree gate reviews more than tree.md.  A decomposition reviewer also reads the
 // brief and each Task's cheap identity/intent fields; a fidelity reviewer reads the
-// mapped Contracts, the code, and the two brownfield backlogs.  This module gives that
+// mapped Contracts, the code, and what the survey parked as wrong.  This module gives that
 // mode-specific input set one deterministic spelling so `pin tree` can bind the exact
 // substrate and `approve tree` can prove it did not change under the verdict.
 import { createHash } from 'node:crypto'
@@ -216,6 +216,12 @@ export function treeEvidenceDigest (P, mode) {
         optionalText(P, P.findingsPath, 'findings'),
         optionalText(P, P.restructuringPath, 'restructuring')
       ]
+    }
+    // A survey now parks what it found as issues (Source: survey). Bound only when there
+    // are some, so a project parked in the legacy files alone hashes exactly as before.
+    const survey = P.issueFiles().filter(f => /^survey\b/i.test(P.issueOf(f).source))
+    if (survey.length) {
+      evidence.issues = survey.map(f => ({ id: P.issueOf(f).id, text: normalizedText(P.read(f)) }))
     }
   }
   return sha256(`${TREE_EVIDENCE_PROTOCOL}\n${JSON.stringify(evidence)}`)
