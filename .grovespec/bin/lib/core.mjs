@@ -477,23 +477,6 @@ export function schValue (text, key) {
 // count as "the schema has values" while enabling nothing.
 export const pipes = s => s.split('|').map(t => t.trim()).filter(t => t !== '')
 
-// THE hash rule — one spelling. A Task's spec digest covers the contract-bearing
-// sections Overview·Requirements·Contract·AC (their `##` header lines included),
-// and deliberately NOT the frontmatter, Subtasks or Change Log: status flips,
-// checkbox ticks and log appends are legitimate post-approval changes, while an
-// edit to what was verified must show up as a mismatch. CRLF-normalized via
-// splitLines, joined with '\n'. Returns null when the span can't be found
-// (malformed sections — validate flags those separately).
-export function specSpanText (text) {
-  const raw = splitLines(text)
-  const scanned = markdownStructureLines(text)
-  if (scanned.problem !== null) return null
-  const start = scanned.lines.find(entry => entry.headingEligible && new RegExp(`^##${SP}+Overview${SP}*$`).test(entry.line))
-  const end = scanned.lines.find(entry => entry.headingEligible && new RegExp(`^##${SP}+Subtasks${SP}*$`).test(entry.line))
-  if (!start || !end || end.n <= start.n) return null
-  return raw.slice(start.n - 1, end.n - 1).join('\n')
-}
-
 // Rewrite ONE frontmatter field in place. Works on the raw text — every other line keeps
 // its bytes, and the edited line keeps its own line ending — so changing `status` in a
 // CRLF Task file does not rewrite the whole file. null = no frontmatter, or no such key
@@ -777,6 +760,7 @@ export const LEGACY_GRADE_FIELDS = ['severity', 'proposed', 'gate1', 'gate2', 'g
 // used to walk test → pin → approve to done; the skills prescribed the conditions but
 // nothing recomputed them. Scope: NEW-FORMAT records only (find_streak present) — a
 // decided legacy record was written under its own cycle's rules and stays readable.
+// A tree record is the one exception to the streak (below).
 // The find waves spent against max_rounds passes when everything else holds (the budget is
 // spent exactly); only waves PAST the budget are refused — reaching a cap is never a pass.
 export function completionProblems (text) {
@@ -786,7 +770,13 @@ export function completionProblems (text) {
   const out = []
   const n = Number(topValue(text, 'find_streak'))
   const streak = Number(topValue(text, 'no_new_streak') || '0')
-  if (topValue(text, 'level') !== 'skip' && Number.isFinite(n) && Number.isFinite(streak) && streak < n) {
+  // The tree gate — the survey's fidelity and the decomposition alike — is ONE cold wave +
+  // the person's look: its find never runs to a streak, so its floor is one completed wave.
+  // Streaked, a decomposition gate kept finding behavior details below the tree's altitude
+  // wave after wave (six waves, eighteen reviewers on a twelve-node tree).
+  if (topValue(text, 'target_type') === 'tree') {
+    if (!(findWaves(text) >= 1)) out.push('no completed find wave is recorded — the tree gate passes on one cold wave, never on none')
+  } else if (topValue(text, 'level') !== 'skip' && Number.isFinite(n) && Number.isFinite(streak) && streak < n) {
     out.push(`no_new_streak ${streak} has not reached find_streak ${n} — the find phase never met its close condition ('skip' is the one level that collapses the cycle)`)
   }
   const cur = unq(topValue(text, 'current_item'))

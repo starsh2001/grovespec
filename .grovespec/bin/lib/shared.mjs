@@ -67,7 +67,7 @@ export function sharedContext (root) {
 }
 
 const ISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$/
-const TARGET = /^(TASK-[0-9]+|tree)$/            // a node, or the whole tree (tree-wide steps)
+const TARGET = /^(WP-[0-9]+|TASK-[0-9]+|tree)$/   // a package, or the whole tree (tree-wide steps); TASK-N: a claim an older runtime left
 const OID = /^([0-9a-f]{40}|[0-9a-f]{64})$/
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -100,7 +100,7 @@ export function readState (ctx) {
       typeof c.step === 'string' && typeof c.since === 'string' && ISO.test(c.since) &&
       (c.done === undefined || (c.node !== 'tree' && isObj(c.done) && typeof c.done.commit === 'string' &&
         OID.test(c.done.commit) && typeof c.done.at === 'string' && ISO.test(c.done.at)))
-    if (!ok) return { broken: `${ctx.statePath} claims[${i + 1}] is not a claim (project · node TASK-N|tree · worktree · branch · step · since · optional done { commit, at })` }
+    if (!ok) return { broken: `${ctx.statePath} claims[${i + 1}] is not a claim (project · node WP-N|tree · worktree · branch · step · since · optional done { commit, at })` }
     const key = `${c.project}\0${c.node}`
     if (seen.has(key)) return { broken: `${ctx.statePath} claims[${i + 1}] repeats ${c.node} — one entry per node, or who holds it is ambiguous` }
     seen.add(key)

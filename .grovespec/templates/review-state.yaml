@@ -1,7 +1,8 @@
-# State of one cold-review cycle - used by BOTH verify (spec) and review (code/diff).
-# File: <id>.verify.yaml (target_type spec) or <id>.review.yaml (target_type result). Each round is a new session that reads only this file and continues.
-target: tasks/TASK-0.md      # what's under review: the whole sketch tree (verify-tree) · the draft spec (verify) · this node's diff (review)
-target_type: spec            # tree (verify decomposition) | spec (verify node draft) | result (review code diff)
+# State of one cold-review cycle - a package's review, or the tree gate.
+# File: WP-N.review.yaml (target_type result, born by `grovespec test WP-N`) or tree.verify.yaml (target_type tree). Each round is a new session that reads only this file and continues.
+target: WP-0                 # what's under review: a package's diff (WP-N) · the whole tree (docs/tree.md)
+target_type: result          # result (the package's diff, code and spec together) | tree (decomposition or fidelity)
+nodes: [TASK-0]              # result only - the package's members, as its file lists them
 level: full                  # skip | light | standard | full  (reviewer count per wave, scaled to the change's reach)
 find_streak: 2               # N - find closes after N CONSECUTIVE waves confirming no NEW
                              # must-fix finding (reviewers.md §The cycle). A new must-fix
@@ -30,12 +31,12 @@ strategies:
     owner: test-quality      # the lens carrying it (one owner per seed)
     ran: 1                   # the wave it ran in; empty = still owed
 
-# The check table (verify/tree cycles only — code reviews have no checklist).
+# The check table (tree cycles only — a package review has no checklist).
 # The accumulation's persistent home: a check shown in an earlier wave stays shown (frozen bytes),
 # and a NEW session resumes find from this table. A fix that edits anything `basis` cites reverts
 # that check to PARTIAL; the item's confirmation round re-works exactly those.
 checks:
-  - id: C1
+  - id: D1
     verdict: PARTIAL         # PASS | PARTIAL | FAIL
     shown: ""                # one line — the evidence that earned the verdict
     basis: ""                # what the evidence cites (clauses · lines); a fix touching these un-shows it
@@ -75,22 +76,18 @@ rounds:
 # AT A TIME (plan → plan review → apply → confirm), never as a batch.
 # `kind` chooses the lane before category does:
 #   defect       = the current review target is wrong (the code/diff, or the spec/tree itself)
-#   contract-gap = a real issue, but it belongs in revise/verify rather than this code gate
+#   contract-gap = (tree records) a real gap that belongs to a later change, not this gate
 #   concern      = a note or suspicion; never a blocker
 #
 # Runtime rule:
-#   - result reviews may block only on `defect`
-#   - spec/tree reviews may block on `defect` or `contract-gap`
+#   - a package review blocks only on `defect`
 #   - `concern` never blocks
-#   - if the current cycle's diff/target text itself is wrong, it stays `defect` even when
-#     the eventual fix also needs a later revise/verify
+#   - if the current cycle's diff/target text itself is wrong, it stays `defect`
 #
-# `family` is the underlying hole/category, not the path that showed it. A review file may
-# name a family only once across `open_issues` + `followups`.
+# `family` is the underlying hole, not the path that showed it - one family, one entry.
 #
 # `category` is a FIELD with FIXED handling - `grovespec validate` refuses a record
-# category here and a must-fix category in followups (except contract-gap routing), so
-# what blocks is never re-argued per finding. The five must-fix categories and the two
+# category here, so what blocks is never re-argued per finding. The five must-fix categories and the two
 # record categories are defined in reviewers.md §Categories; `requirement-unmet` must
 # cite its `requirement` (the user's requirement, never a reviewer-invented duty).
 open_issues:
@@ -106,23 +103,9 @@ open_issues:
     measured: ""             # optional: what was actually run/observed
     closer: ""               # optional: the fix, and whether it was measured
 
-# The RECORD list - real observations that do NOT block: improvement | harmless-bug
-# (any kind - a harmless current-code defect included: kind names where the flaw lives,
-# category alone decides blocking), plus contract-gap routing of a must-fix found at the
-# wrong gate. This is a record, NEVER an automatic work queue: `next` (either mode) and
-# later planning passes may not adopt an item from here on their own - only the user's
-# explicit pick makes one into work (with every node done and only record items parked,
-# `next --auto` ends instead of opening a planning session; ask mode routes to plan,
-# where that pick is the decision).
-followups:
-  - id: F2
-    kind: contract-gap       # defect (record category only) | contract-gap | concern
-    family: output-contract-unspecified
-    category: improvement    # improvement | harmless-bug (must-fix categories only with kind contract-gap)
-    condition: "a second exporter is added and sorts differently"
-    impact: "the documented consumer diff breaks - future work, no current wrongness"
-    where: "docs/tasks/TASK-0.md # Contract"
-    what: "the current code works, but the contract does not say whether the exported rows are stable-ordered"
+# There is no record list here: what a review finds worth the person's look outside its
+# must-fix list becomes an issue (`grovespec issue add --source review`), picked at a later
+# plan; what is not worth a look stays in `found` as `judged: dropped`.
 
 # Triage adjudications - do NOT re-raise these. A later cold review reads them to avoid
 # re-litigating: the caller hands them to every wave ITEMIZED (claim + verdict + reason) —

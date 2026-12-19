@@ -39,47 +39,48 @@ paths:
   tasks: docs/tasks/
   ref: docs/ref/
   issues: docs/issues/                # the backlog — one ISSUE-N.md per found problem or put-off request (FORMATS.md "Issues")
+  packages: docs/packages/            # the work packages — one WP-N.md each, the only unit of work (FORMATS.md "Work packages")
   findings: docs/findings.md          # legacy backlog files — no step writes them; read only by `grovespec migrate issues`
   restructuring: docs/restructuring.md #   and by the backlog counts, until that migration has run
   requests: docs/requests.md          #   (an older project's paths, kept so they resolve)
   src: src/                 # where implemented code goes
   tests: tests/             # where tests go
-  review: .grovespec/review/  # cold-review state (<id>.verify.yaml + <id>.review.yaml per node)
+  review: .grovespec/review/  # cold-review state (tree.verify.yaml + WP-N.review.yaml per package)
 
-# Cold-review defaults (overridable per node). TWO cold-review steps share one engine:
-#   verify = the SPEC (the draft) — code not written yet.
-#   review = the CODE (this node's DIFF only) + the test results.
+# Cold-review defaults. TWO cold-review steps share one engine:
+#   verify = the TREE gate — the decomposition (plan) and the brownfield survey's fidelity (init).
+#   review = a work package's DIFF only (code and spec changes together) + the test results.
 # Findings are classified by CATEGORY with fixed handling (reviewers.md §Categories):
 # the five must-fix categories block; improvement · harmless-bug are recorded, never queued.
 
-# verify — cold-review: a node's draft spec (C1–C6) AND, once at init, the whole sketch tree's decomposition (D1–D5). Same scale/models.
+# verify — the tree gate's cold check: the decomposition (D1–D5) after plan, the survey's fidelity (F1–F4) after a brownfield init.
 verify:
   find_streak: 2     # N — find closes after N CONSECUTIVE waves that confirm no NEW must-fix
                      # finding (a new one resets the counter to 0; re-finds and record-only
                      # items don't count either way — reviewers.md §The cycle).
                      # Derived at init from disposition.rigor and the model (light 1 · balanced 1 on a
                      # Claude 5.5-generation or newer model, else 2 · thorough 2) — a default, editable by
-                     # hand. A target at `full` level runs at least 2 whatever this says.
+                     # hand.
   max_rounds: 30     # the escalation trigger on FIND waves, not the terminator — the CYCLE ends when
                      # the find streak is met and every confirmed must-fix item is closed.
   # Reviewer model — OPTIONAL, never written by init. Omit → every reviewer inherits the session model.
   # A split if you customize: keep the broad finders on a cheap model (they drive recall), and lift only
   # the deepest-reasoning lens to a stronger one (it sets the ceiling). Use model ids your host accepts:
   # models:
-  #   default: <fast-model-id>       # finder breadth — consumer-impersonator · gap-finder · non-expert · breaker
-  #   coherence: <strong-model-id>   # the spec lens needing the most reasoning (decomposition · cross-contract fit)
-  # reviewer count per wave, scaled to the change’s reach. verify picks the level.
+  #   default: <fast-model-id>       # finder breadth — system-architect · boundary-checker · non-expert
+  #   coverage-mapper: <strong-model-id>  # the lens needing the most reasoning (source→node map · ownership)
+  # reviewer count per wave, scaled to the change’s reach. The tree gate picks the level.
   scale:
-    skip:     { reviewers: 0 }   # trivial spec edit (format·comment)
-    light:    { reviewers: 2 }   # a small delta no consumer relies on differently
-    standard: { reviewers: 3 }   # a normal new node · a delta 1–2 consumers rely on
-    full:     { reviewers: 5 }   # a delta 3+ consumers rely on / a skeleton's structure / security
+    skip:     { reviewers: 0 }   # unused by the tree gate (kept for older configs)
+    light:    { reviewers: 2 }   # a small structural change (one move, a reassigned heading)
+    standard: { reviewers: 3 }   # a first tree · a split or merge · a survey
+    full:     { reviewers: 5 }   # a big tree
 
-# review — code cold-review on THIS NODE'S DIFF only (never the whole codebase) + tests.
+# review — a package's cold review on its DIFF only (never the whole codebase) + tests.
 review:
   test: ""           # command to run this project's tests (e.g. "pytest -q", "npm test"). NOT asked at init — auto-detected:
                      #   brownfield: filled from the project at init · greenfield: empty until the first review derives it from the stack (asked only if undeterminable).
-                     #   Every node's review runs it: keep it to the fast per-unit tests — the slow integration ones go to milestone.test.
+                     #   Every package's review runs it: keep it to the fast per-unit tests — the slow integration ones go to milestone.test.
   find_streak: 2     # N — same rule as verify: consecutive no-new-must-fix waves that end find.
   plan_streak: 2     # M — a fix PLAN is applied only after M consecutive clean cold reviews of
                      # that plan (editing the plan resets its counter — grovespec-fix).
@@ -96,19 +97,19 @@ review:
   # reviewer count per wave, scaled to the diff’s size·risk. review picks the level.
   scale:
     skip:     { reviewers: 0 }   # trivial diff (format·comment·≤2 lines)
-    light:    { reviewers: 2 }   # small diff, no new behavior
-    standard: { reviewers: 3 }   # a normal node's implementation
-    full:     { reviewers: 5 }   # security-touching / large / changes an already-used contract
+    light:    { reviewers: 2 }   # small diff — one or two works, a few files
+    standard: { reviewers: 3 }   # a normal package
+    full:     { reviewers: 5 }   # security-touching / large
 
 # milestone — the close run: once per milestone, at the front of grovespec-retro, on the code
-# the milestone closes on. A failure reopens the node it points at; the milestone closes only on a pass.
+# the milestone closes on. A failure becomes a package that fixes it; the milestone closes only on a pass.
 milestone:
   test: ""           # the whole suite, slow integration tests included (grovespec test milestone). Empty → review.test runs.
 
 # Work packages — the implementer models a plan may hand a package to (several nodes, one session),
 # each with its budget: how many AC items one session of that model covers. grovespec-plan sizes
 # each package to its model; `next` names the model and the driver opens the session with it; the
-# retro proposes new budgets from what the packages cost. Empty: no packages — nodes run one by one.
+# retro proposes new budgets from what the packages cost. Empty: any model name goes, with no budget to report against.
 packages:
   # opus: 120
   # sonnet: 50

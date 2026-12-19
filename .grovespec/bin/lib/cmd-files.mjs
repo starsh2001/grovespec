@@ -5,7 +5,7 @@
 // what calls what) is then a read of THESE files rather than a grep of the codebase.
 //
 // Nothing is stored: the mapping is derived from history every time, so it cannot drift.
-import { git, repoState, shallowState, showPrefix, trackedPaths, log, touched, gitFailure } from './git.mjs'
+import { repoState, shallowState, showPrefix, trackedPaths, idLog, touched, gitFailure } from './git.mjs'
 
 const say = s => process.stdout.write(s + '\n')
 
@@ -27,7 +27,9 @@ export function cmdFiles (P, n) {
   const tracked = trackedPaths(P.root)
   if (tracked === null) { say('git ls-files failed — nothing was listed'); return 2 }
 
-  const history = log(P.root)
+  // THIS project's `TASK-N:` commits (git.mjs idLog): a sibling project's node of the same
+  // number listed its files here as this node's footprint (external re-review 2026-12-15, F5 class).
+  const history = idLog(P)
   if (history === null) { say('git log failed — nothing was listed'); return 2 }
   const commits = history.filter(c => c.s.startsWith(`${n}: `))
   if (commits.length === 0) {

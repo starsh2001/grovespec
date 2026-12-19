@@ -1,49 +1,42 @@
-// claim — which worktree of this repository is working which node, or the whole tree
-// (v0.19.0). The state and its lock live in lib/shared.mjs; this file is the command plus
-// its readers (next's skip list, the release when a node reaches done, the tree gate).
+// claim — which worktree of this repository is working which package, or the whole tree
+// (v0.19.0; packages since redesign phase 2). The state and its lock live in lib/shared.mjs;
+// this file is the command plus its readers (next's skip list, the release when a package
+// closes, the tree gate).
 //
-// The node steps (grow · verify · implement · review · fix · revise) run
-// `grovespec claim TASK-N <step>` first, and the SAME worktree re-takes its own claim at
-// every later step — so a claim spans the node's steps, not one of them. Between two
-// steps a loop can sit at a decision for hours; a claim that lapsed there would hand
-// the node to another worktree, which reads it at its own branch's stale status and
-// starts it over. A live claim ends when its worktree is gone from `git worktree list`
-// (removed — or deleted, i.e. prunable) or a person releases it. Never by age — the
-// run.lock rule: an age cannot tell an abandoned worktree from a person still deciding.
+// A package's steps (start · build · review · fix) run `grovespec claim WP-N <step>` first,
+// and the SAME worktree re-takes its own claim at every later step — so a claim spans the
+// package's steps, not one of them. A live claim ends when its worktree is gone from
+// `git worktree list` (removed, or deleted — prunable) or a person releases it. Never by
+// age — the run.lock rule: an age cannot tell an abandoned worktree from a person deciding.
 //
-// Done does not end the protection, it changes it. The node is done on THIS branch only;
-// every other worktree still reads it at its old status, and lifting the claim at done
-// handed it straight to the next loop that asked. So at done the claim becomes a DONE
-// MARK — "done on branch X at commit C" — and a worktree skips the node until C is in its
-// own HEAD. The mark stops applying to a worktree once (a) C is an ancestor of its HEAD
-// (the merge arrived), and ends for everyone when (b) C is reachable from no ref and no
-// worktree (the branch was deleted: that work is abandoned and the node open again) or
-// (c) a person releases it. Not by age, and not when its worktree goes — merged work
-// usually outlives the worktree that made it.
+// Closing does not end the protection, it changes it. The package is closed on THIS branch
+// only; every other worktree still reads it open, and lifting the claim there handed it to
+// the next loop that asked. So at the close the claim becomes a DONE MARK — "closed on
+// branch X at commit C" — and a worktree skips the package until C is in its own HEAD. The
+// mark stops applying to a worktree once (a) C is an ancestor of its HEAD (the merge
+// arrived), and ends for everyone when (b) C is reachable from no ref and no worktree (the
+// branch was deleted: that work is abandoned) or (c) a person releases it.
 //
-// The tree-wide steps (the tree gate · plan · recheck · retro) take the one claim `tree`
+// The tree-wide steps (the tree gate · plan · retro) take the one claim `tree`
 // (`grovespec claim tree <step>`): two of them at once edit the same ledger files from
-// two branches. It follows the live-claim rules; plan · recheck · retro release it as
-// their last act, and `approve tree --human` releases it when the tree gate is decided.
+// two branches. plan · retro release it as their last act, and `approve tree --human`
+// releases it when the tree gate is decided.
 //
 // The step mark (v0.24.0) is a different fact: which step is running in THIS checkout
-// right now. A claim spans a node's steps, so it cannot tell a step mid-way from the gap
-// between two — and that gap is where interjected work (a request outside any GroveSpec
-// step, while the milestone is open) may land without polluting a step's working tree or
-// its seal. A step's claim writes the mark; its close ends it (`claim end` after the
-// step's commit, or the approve / amend / release that closes it); the next step's claim
-// overwrites one a stopped session left. One file per worktree and project, beside the
-// shared state but outside it, so no other worktree's runtime reads a new field.
+// right now — interjected work may land only between steps. A step's claim writes the mark;
+// its close ends it (`claim end` after the step's commit, or the approve / drop / release
+// that closes it). One file per worktree and project, beside the shared state.
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { writeAtomic } from './project.mjs'
+import { packageState } from './packages.mjs'
 import {
   sharedContext, readState, writeState, withSharedLock, liveWorktrees, currentBranch, samePath,
   headCommit, commitState, isAncestor, refContains, STATE_REMEDY
 } from './shared.mjs'
 
 const say = s => process.stdout.write(s + '\n')
-const ID = /^TASK-[0-9]+$/
+const ID = /^WP-[0-9]+$/
 const STEP = /^[a-z][a-z-]*$/
 const ISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$/
 function now () {
@@ -51,20 +44,47 @@ function now () {
   if (v === '') return new Date().toISOString()
   return ISO.test(v) ? v : null
 }
-const order = t => t === 'tree' ? -1 : Number(t.slice('TASK-'.length))
+const order = t => t === 'tree' ? -1 : Number(t.slice('WP-'.length))
 const short = c => c.slice(0, 7)
 const branchOf = c => c.branch === '' ? 'detached HEAD' : `branch ${c.branch}`
 const stepOf = c => c.step === '' ? '' : ` · step ${c.step}`
 export const holderText = c => `worktree ${c.worktree} · ${branchOf(c)} · since ${c.since}${stepOf(c)}`
-export const doneText = c => `done on ${branchOf(c)} at ${short(c.done.commit)} · worktree ${c.worktree}`
+export const doneText = c => `closed on ${branchOf(c)} at ${short(c.done.commit)} · worktree ${c.worktree}`
 export const releaseHint = t => `if that worktree has stopped working it: grovespec claim release ${t}`
 export const abandonHint = t => `if that work was abandoned: grovespec claim release ${t}`
 export const MERGE_FIRST = 'take that merge in before working it here'
-const GIT_SAY = 'git did not answer — whether another worktree holds a node is unread; an unread check is not a passed one'
+const GIT_SAY = 'git did not answer — whether another worktree holds a package is unread; an unread check is not a passed one'
 const GIT_LIST = 'git worktree list failed — whether a claim\'s worktree still exists is unread; an unread check is not a passed one'
-const GIT_MARK = 'git could not place a done mark\'s commit (rev-parse · merge-base · for-each-ref) — whether that node was finished elsewhere is unread; an unread check is not a passed one'
+const GIT_MARK = 'git could not place a done mark\'s commit (rev-parse · merge-base · for-each-ref) — whether that package was closed elsewhere is unread; an unread check is not a passed one'
 const isLiveIn = live => w => live.some(x => samePath(x.path, w))
 const keyOf = c => `${c.project}\0${c.node}\0${c.done?.commit ?? ''}`
+
+// The nodes a claim covers: the members it recorded when it was taken. A claim an older
+// runtime wrote recorded none — the package file of that id here stands in; a TASK-N claim
+// (older still) is its node.
+const membersOf = (c, pst) => Array.isArray(c.nodes) ? c.nodes.filter(t => typeof t === 'string')
+  : /^TASK-[0-9]+$/.test(c.node) ? [c.node] : (pst.byId(c.node)?.nodes ?? [])
+
+// Another worktree's hold on one of `nodes` through ANOTHER package (`id`'s own entry is the
+// id check's to answer; null = every entry counts): a live claim, or a done mark not merged
+// into this HEAD. Exclusive by id alone, two packages sharing a member let two worktrees build
+// the same node at once (Codex review 2026-12-15, F1). The claim and package start ask it
+// inside the shared lock; next asks it to skip what they would refuse.
+// { t, c, kind: 'claim' | 'done' } · { broken } · null.
+function memberHold (P, ctx, claims, live, id, nodes, pst) {
+  const isLive = isLiveIn(live)
+  for (const c of claims) {
+    if (c.project !== ctx.project || c.node === 'tree' || c.node === id || samePath(c.worktree, ctx.worktree)) continue
+    const t = membersOf(c, pst).find(x => nodes.includes(x))
+    if (t === undefined) continue
+    if (c.done === undefined) { if (isLive(c.worktree)) return { t, c, kind: 'claim' }; continue }
+    const v = markVerdict(P.root, c, live)
+    if (v === 'broken') return { broken: GIT_MARK }
+    if (v === 'holds') return { t, c, kind: 'done' }
+  }
+  return null
+}
+export const memberText = m => `${m.t} is in ${m.c.node}, ${m.kind === 'claim' ? `held by ${holderText(m.c)}` : doneText(m.c)}`
 
 // Does another worktree's done mark still hold for the worktree at `root`? 'holds' ·
 // 'merged' (a — C is in this HEAD) · 'abandoned' (b — C is reachable from no ref and no
@@ -112,9 +132,9 @@ function garbageMarks (root, claims) {
 
 // next's view: what another worktree holds. The state is read BEFORE the worktree list —
 // a claim in the file was written by a worktree that existed by then, so it is on the list
-// unless it has gone since. Marks are judged only for nodes still open in this ledger.
+// unless it has gone since. Marks are judged only for packages not closed in this checkout.
 export function claimState (P) {
-  const none = { broken: null, held: () => null, tree: () => null }
+  const none = { broken: null, held: () => null, tree: () => null, members: () => null }
   const ctx = sharedContext(P.root)
   if (ctx.state === 'none') return none
   if (ctx.state === 'broken') return { broken: GIT_SAY }
@@ -125,7 +145,8 @@ export function claimState (P) {
   const live = liveWorktrees(P.root)
   if (live === null) return { broken: GIT_LIST }
   const isLive = isLiveIn(live)
-  const open = new Set(P.treeIds().filter(t => P.statusOf(t) !== 'done'))
+  const pst = packageState(P)
+  const open = new Set(pst.packages.filter(p => p.status !== 'closed' && p.status !== 'dropped').map(p => p.id))
   const held = new Map()
   for (const c of others) {
     if (c.done === undefined) { if (isLive(c.worktree)) held.set(c.node, { kind: 'claim', c }); continue }
@@ -134,13 +155,48 @@ export function claimState (P) {
     if (v === 'broken') return { broken: GIT_MARK }
     if (v === 'holds') held.set(c.node, { kind: 'done', c })
   }
-  return { broken: null, held: t => held.get(t) ?? null, tree: () => held.get('tree')?.c ?? null }
+  const memo = new Map()
+  const members = p => {
+    if (!memo.has(p.id)) memo.set(p.id, memberHold(P, ctx, others, live, p.id, p.nodes, pst))
+    return memo.get(p.id)
+  }
+  return { broken: null, held: t => held.get(t) ?? null, tree: () => held.get('tree')?.c ?? null, members }
 }
 
-const USAGE = 'usage: grovespec claim [list]                 — who holds which node (and the tree) of this project\n' +
-  '       grovespec claim <TASK-N|tree> [step]   — this worktree takes (or keeps) it; every node step, and every tree-wide step, runs it first\n' +
+// package start's half of the member check, under the shared lock the claim takes: a member
+// of `p` held by another worktree — a claim (any package, this id's included) or a done mark
+// not merged here — refuses the start. null = free, or nothing to coordinate (no repository,
+// no shared state yet); else { code, lines }.
+export function startHold (P, p) {
+  const ctx = sharedContext(P.root)
+  if (ctx.state === 'none') return null
+  if (ctx.state === 'broken') return { code: 2, lines: [`cannot start ${p.id} — ${GIT_SAY}`] }
+  const peek = readState(ctx)
+  if (peek.broken) return { code: 2, lines: [`cannot start ${p.id} — ${peek.broken} — ${STATE_REMEDY}`] }
+  if (!peek.present) return null
+  const pst = packageState(P)
+  const r = withSharedLock(ctx, () => {
+    const st = readState(ctx)
+    if (st.broken) return { broken: `${st.broken} — ${STATE_REMEDY}` }
+    const live = liveWorktrees(P.root)
+    if (live === null) return { broken: GIT_LIST }
+    return memberHold(P, ctx, st.data.claims, live, null, p.nodes, pst)
+  })
+  if (r.refused) return { code: 2, lines: [r.refused] }
+  const m = r.value
+  if (m === null) return null
+  if (m.broken) return { code: 2, lines: [`cannot start ${p.id} — ${m.broken}`] }
+  return {
+    code: 1,
+    lines: [`${p.id} cannot start: ${memberText(m)}${m.kind === 'done' ? ` — not merged here: ${MERGE_FIRST}` : ''}`,
+      `one session builds a node — ${p.id} waits until ${m.c.node} is closed and merged here (grovespec next here picks other work); ${m.kind === 'claim' ? releaseHint(m.c.node) : abandonHint(m.c.node)}`]
+  }
+}
+
+const USAGE = 'usage: grovespec claim [list]                 — who holds which package (and the tree) of this project\n' +
+  '       grovespec claim <WP-N|tree> [step]     — this worktree takes (or keeps) it; every package step, and every tree-wide step, runs it first\n' +
   '       grovespec claim end                    — the step running in this checkout has ended (its commit is made)\n' +
-  '       grovespec claim release <TASK-N|tree>  — end a claim or a done mark: this worktree\'s own, or one a stopped worktree left\n'
+  '       grovespec claim release <WP-N|tree>    — end a claim or a done mark: this worktree\'s own, or one a stopped worktree left\n'
 
 const fold = s => (process.platform === 'win32' || process.platform === 'darwin') ? s.toLowerCase() : s
 const markPath = ctx => `${ctx.dir}/step-${createHash('sha256').update(`${fold(ctx.worktree)}\0${ctx.project}`).digest('hex').slice(0, 16)}.json`
@@ -177,7 +233,10 @@ export function cmdClaim (P, args) {
 }
 
 function takeClaim (P, t, step) {
-  if (t !== 'tree' && !P.treeIds().includes(t)) { say(`${t} is not in this checkout's tree — nothing to claim`); return 2 }
+  const pst = packageState(P)
+  if (t !== 'tree' && pst.byId(t) === null) { say(`${t} is not a package of this checkout — nothing to claim`); return 2 }
+  const pk = t === 'tree' ? null : pst.byId(t)
+  if (pk !== null && (pk.status === 'closed' || pk.status === 'dropped')) { say(`${t} is ${pk.status} — nothing to claim`); return 2 }
   const ctx = sharedContext(P.root)
   if (ctx.state === 'none') { say(`${t}: not a git repository — no other worktree can exist, so there is nothing to coordinate`); return 0 }
   if (ctx.state === 'broken') { say(`cannot claim ${t} — git did not answer; whether another worktree holds it is unread`); return 2 }
@@ -203,6 +262,7 @@ function takeClaim (P, t, step) {
     st.data.claims = st.data.claims.filter(c => c.done === undefined ? isLive(c.worktree) : !gc.has(keyOf(c)))
     const i = st.data.claims.findIndex(c => c.project === ctx.project && c.node === t)
     const cur = i === -1 ? null : st.data.claims[i]
+    let mine = null
     if (cur !== null && !samePath(cur.worktree, ctx.worktree)) {
       if (cur.done === undefined) return { heldBy: cur }
       const v = markVerdict(P.root, cur, live)
@@ -210,15 +270,23 @@ function takeClaim (P, t, step) {
       if (v === 'holds') return { doneBy: cur }
       replaced = { mark: cur, why: v }
       st.data.claims.splice(i, 1)
-    } else if (cur !== null) {
-      const reopened = cur.done !== undefined
-      if (reopened) { delete cur.done; cur.since = since }
-      cur.branch = branch
-      if (step !== '') cur.step = step
-      writeState(ctx, st.data)
-      return { kept: cur, reopened }
+    } else mine = cur
+    // The members, at every take — a re-take included: the plan may have widened the package
+    // since this worktree first claimed it.
+    if (pk !== null) {
+      const m = memberHold(P, ctx, st.data.claims, live, t, pk.nodes, pst)
+      if (m !== null) return m.broken ? { broken: m.broken } : { memberBy: m }
     }
-    const c = { project: ctx.project, node: t, worktree: ctx.worktree, branch, step, since }
+    if (mine !== null) {
+      const reopened = mine.done !== undefined
+      if (reopened) { delete mine.done; mine.since = since }
+      mine.branch = branch
+      if (step !== '') mine.step = step
+      if (pk !== null) mine.nodes = pk.nodes
+      writeState(ctx, st.data)
+      return { kept: mine, reopened }
+    }
+    const c = { project: ctx.project, node: t, worktree: ctx.worktree, branch, step, since, ...(pk === null ? {} : { nodes: pk.nodes }) }
     st.data.claims.push(c)
     writeState(ctx, st.data)
     return { taken: c, lapsed, replaced }
@@ -232,7 +300,15 @@ function takeClaim (P, t, step) {
   }
   if (v.heldBy) {
     say(`${t} is held by another worktree: ${holderText(v.heldBy)}`)
-    say(`a session there is working ${t === 'tree' ? 'a tree-wide step' : 'this node'} — leave it to that worktree${t === 'tree' ? '' : ' (grovespec next here picks other work)'}. Releasing it is the person's call, once that worktree has stopped working it: grovespec claim release ${t}`)
+    say(`a session there is working ${t === 'tree' ? 'a tree-wide step' : 'this package'} — leave it to that worktree${t === 'tree' ? '' : ' (grovespec next here picks other work)'}. Releasing it is the person's call, once that worktree has stopped working it: grovespec claim release ${t}`)
+    return 1
+  }
+  if (v.memberBy) {
+    const m = v.memberBy
+    say(`${t} cannot be claimed: ${memberText(m)}${m.kind === 'done' ? ` — not merged here: ${MERGE_FIRST}` : ''}`)
+    say(`one session builds a node — leave ${t} until ${m.c.node} is closed and merged here (grovespec next here picks other work). ${m.kind === 'claim'
+      ? `Releasing it is the person's call, once that worktree has stopped working it: grovespec claim release ${m.c.node}`
+      : `If that work was abandoned, the person releases the mark: grovespec claim release ${m.c.node}`}`)
     return 1
   }
   if (v.doneBy) {
@@ -242,18 +318,18 @@ function takeClaim (P, t, step) {
   }
   if (v.kept) {
     say(v.reopened
-      ? `claimed: ${t} — its done mark here is lifted; the node is open again in this worktree${stepOf(v.kept)}`
+      ? `claimed: ${t} — its done mark here is lifted; the package is worked again in this worktree${stepOf(v.kept)}`
       : `claimed: ${t} — already held by this worktree since ${v.kept.since}${stepOf(v.kept)}`)
     return 0
   }
   say(`claimed: ${t} for this worktree (${v.taken.worktree} · ${branchOf(v.taken)}) — ${t === 'tree'
     ? 'another worktree\'s tree-wide step is refused until this one ends here, it is released, or this worktree is removed'
-    : 'another worktree\'s grovespec next skips it until it is done here, released, or this worktree is removed'}`)
+    : 'another worktree\'s grovespec next skips it until it is closed here, released, or this worktree is removed'}`)
   if (v.lapsed) say(`(the earlier claim by ${v.lapsed.worktree} had lapsed — that worktree no longer exists)`)
   if (v.replaced) {
     say(v.replaced.why === 'merged'
       ? `(the done mark from ${v.replaced.mark.worktree} no longer applies here — ${short(v.replaced.mark.done.commit)} is merged into this branch)`
-      : `(the done mark from ${v.replaced.mark.worktree} is void — ${short(v.replaced.mark.done.commit)} is reachable from no branch any more, so that work counts as abandoned and the node as open)`)
+      : `(the done mark from ${v.replaced.mark.worktree} is void — ${short(v.replaced.mark.done.commit)} is reachable from no branch any more, so that work counts as abandoned and the package as open)`)
   }
   return 0
 }
@@ -284,12 +360,12 @@ function releaseClaim (P, t) {
   endStepMark(P.root, t)
   if (v.none) { say(`${t}: no claim is held — nothing to release`); return 0 }
   if (v.c.done !== undefined) {
-    say(`released: ${t}'s done mark (${doneText(v.c)}) — a worktree that has not merged that commit may start the node again`)
+    say(`released: ${t}'s done mark (${doneText(v.c)}) — a worktree that has not merged that commit may work the package again`)
   } else if (v.mine) say(`released: ${t} (held by this worktree since ${v.c.since})`)
   else if (!v.live) say(`released: ${t} — its holder ${v.c.worktree} no longer exists; the claim had already lapsed`)
   else {
     say(`released: ${t} — it was held by a worktree that still exists: ${holderText(v.c)}`)
-    say(`if a session is still working there, ${t === 'tree' ? 'the tree' : 'that node'} is no longer protected from another worktree`)
+    say(`if a session is still working there, ${t === 'tree' ? 'the tree' : 'that package'} is no longer protected from another worktree`)
   }
   return 0
 }
@@ -301,7 +377,7 @@ function listClaims (P) {
   const st = readState(ctx)
   if (st.broken) { say(`${st.broken} — ${STATE_REMEDY}`); return 2 }
   const mine = st.data.claims.filter(c => c.project === ctx.project).sort((a, b) => order(a.node) - order(b.node))
-  if (!mine.length) { say('no claims — no worktree of this repository holds a node or the tree of this project'); return 0 }
+  if (!mine.length) { say('no claims — no worktree of this repository holds a package or the tree of this project'); return 0 }
   const live = liveWorktrees(P.root)
   if (live === null) { say(GIT_LIST); return 2 }
   const isLive = isLiveIn(live)
@@ -309,12 +385,12 @@ function listClaims (P) {
   for (const c of mine) {
     const own = samePath(c.worktree, ctx.worktree)
     if (c.done !== undefined) {
-      if (own) { lines.push(`  ${c.node}  done in this worktree at ${short(c.done.commit)} · ${branchOf(c)} — a worktree without this commit skips the node until it takes it in`); continue }
+      if (own) { lines.push(`  ${c.node}  closed in this worktree at ${short(c.done.commit)} · ${branchOf(c)} — a worktree without this commit skips the package until it takes it in`); continue }
       const v = markVerdict(P.root, c, live)
       if (v === 'broken') { say(GIT_MARK); return 2 }
       if (v === 'holds') lines.push(`  ${c.node}  ${doneText(c)} — not merged here: ${MERGE_FIRST}; ${abandonHint(c.node)}`)
       else if (v === 'merged') lines.push(`  ${c.node}  ${doneText(c)} — merged here; the mark stands for worktrees without that commit`)
-      else lines.push(`  ${c.node}  ${doneText(c)} — that commit is reachable from no branch any more: the work counts as abandoned and the node as open; cleared at the next claim write`)
+      else lines.push(`  ${c.node}  ${doneText(c)} — that commit is reachable from no branch any more: the work counts as abandoned and the package as open; cleared at the next claim write`)
     } else if (own) lines.push(`  ${c.node}  this worktree · ${branchOf(c)} · since ${c.since}${stepOf(c)}`)
     else if (isLive(c.worktree)) lines.push(`  ${c.node}  ${holderText(c)} — ${releaseHint(c.node)}`)
     else lines.push(`  ${c.node}  lapsed — worktree ${c.worktree} is gone (removed, or its folder deleted); it counts as released and is cleared at the next claim write`)
@@ -324,16 +400,15 @@ function listClaims (P) {
   return 0
 }
 
-// A node that reached done HERE: this worktree's claim becomes a done mark at this HEAD —
-// unless no other live worktree lacks that commit (a single checkout, say), where there is
-// nobody to protect and the claim simply ends. Best effort by design: the gate decision
-// already stands, so what cannot happen is SAID (lines for the caller to print), never
-// turned into a failed approval. A node with no claim is not touched at all — nothing is
-// created under the git dir for it.
-export function releaseOnDone (P, tid) {
+// A package closed HERE: this worktree's claim becomes a done mark at this HEAD — unless no
+// other live worktree lacks that commit (a single checkout, say), where there is nobody to
+// protect and the claim simply ends; a dropped package (`gone`) only ends it. Best effort by
+// design: the decision already stands, so what cannot happen is SAID (lines for the caller to
+// print), never turned into a failure. A package with no claim is not touched at all.
+export function releaseOnDone (P, tid, gone = false) {
   const ctx = sharedContext(P.root)
   if (ctx.state === 'none') return []
-  const keep = why => [`note: ${tid}'s claim stays a plain claim — ${why}; other worktrees keep skipping the node until it is released (grovespec claim release ${tid})`]
+  const keep = why => [`note: ${tid}'s claim stays a plain claim — ${why}; other worktrees keep skipping the package until it is released (grovespec claim release ${tid})`]
   if (ctx.state === 'broken') return keep('git did not answer')
   const peek = readState(ctx)
   if (peek.broken) return keep(peek.broken)
@@ -342,7 +417,7 @@ export function releaseOnDone (P, tid) {
   const live = liveWorktrees(P.root)
   if (head === null || live === null) return keep('git did not answer (HEAD · worktree list)')
   let needMark = false
-  for (const w of live) {
+  for (const w of gone ? [] : live) {
     if (samePath(w.path, ctx.worktree)) continue
     const a = w.head === '' ? 'no' : isAncestor(P.root, head, w.head)
     if (a === 'broken') return keep('git merge-base did not answer')
@@ -369,12 +444,12 @@ export function releaseOnDone (P, tid) {
   const out = []
   if (r.value.mine) {
     out.push(needMark
-      ? `claim on ${tid} is now a done mark at ${short(head)}: a worktree that has not taken this commit in skips the node until it does`
-      : `claim released: ${tid} is done in this worktree`)
+      ? `claim on ${tid} is now a done mark at ${short(head)}: a worktree that has not taken this commit in skips the package until it does`
+      : `claim released: ${tid} is ${gone ? 'dropped' : 'closed'} in this worktree`)
   }
   const o = r.value.other
   if (o !== null && o.done === undefined && live.some(w => samePath(w.path, o.worktree))) {
-    out.push(`note: ${tid} is done here while another worktree holds its claim (${holderText(o)}) — two branches are finishing the same node; reconcile them at merge`)
+    out.push(`note: ${tid} is closed here while another worktree holds its claim (${holderText(o)}) — two branches are finishing the same package; reconcile them at merge`)
   }
   return out
 }

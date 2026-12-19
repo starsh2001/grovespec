@@ -4,17 +4,11 @@
 import { existsSync, statSync, lstatSync, readFileSync, readdirSync, writeFileSync, renameSync, linkSync, chmodSync, rmSync } from 'node:fs'
 import { dirname, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { specDigest } from './source-evidence.mjs'
-import { grownSince } from './git.mjs'
-import { packageState } from './packages.mjs'
 import {
-  fmValue, treeRows, blockedIds, schValue, cfgValue, topValue, listItemCount,
+  fmValue, treeRows, blockedIds, schValue, cfgValue, topValue,
   listItems, itemValue, splitLines, duplicateFrontmatterKeys, duplicateTopKeys,
   duplicateNestedKeys, duplicateListItemKeys, frontmatterBoundaryProblem, MUST_FIX_CATEGORIES
 } from './core.mjs'
-
-// Status order — how far a node has advanced; evidence requirements key off this.
-export const LIFECYCLE = ['sketch', 'draft', 'approved', 'implemented', 'reviewed', 'fixed', 'done']
 
 const fwd = p => p.replace(/\\/g, '/')
 
@@ -206,6 +200,9 @@ export class Project {
     // send them outside the project entirely (`ref: ../outside-ref/`) — every
     // configured path answers to the same rules, or the unchecked one is the way out.
     this.refDir = cfg('ref', 'docs/ref/')
+    // The work packages — one WP-N.md each (redesign phase 2): plan writes them, the runtime
+    // moves their status. An owned path like the rest.
+    this.packagesDir = cfg('packages', 'docs/packages/')
     // The review dir is the one path whose CONTENTS get filtered out of what reviewers
     // read (`diff` holds gate records out of the cycle body). So it must not contain, or
     // sit inside, any other configured path: `review: src` made a cycle's real code
@@ -227,7 +224,7 @@ export class Project {
     const inside = (a, b) => a === b || a.startsWith(`${b}/`)
     const product = [['src', this.srcDir], ['tests', this.testsDir]]
     const owned = [['review', this.reviewDir], ['tasks', this.tasksDir], ['tree', this.treePath], ['brief', this.briefPath],
-      ['conventions', this.convPath], ['ref', this.refDir], ['issues', this.issuesDir],
+      ['conventions', this.convPath], ['ref', this.refDir], ['issues', this.issuesDir], ['packages', this.packagesDir],
       ['findings', this.findingsPath], ['restructuring', this.restructuringPath], ['requests', this.requestsPath]]
     const RUNTIME_NAMES = ['config.yaml', 'bin', 'schema', 'templates', 'VERSION', 'run.lock', 'packages.yaml',
       'waits.yaml', 'candidates.yaml', '.gitignore', '.gitattributes', 'LICENSE', 'NOTICE', 'TRADEMARK.md']
@@ -264,6 +261,7 @@ export class Project {
   #read (p) {
     try { return readFileSync(p, 'utf8') } catch { return null }
   }
+  listDir (d) { return readdirSync(d) }
   read (p) {                                             // cached — one run is a snapshot
     if (!this.#cache.has(p)) this.#cache.set(p, this.#read(p))
     return this.#cache.get(p)
@@ -359,32 +357,21 @@ export class Project {
     }
     return out
   }
-  verifyYamlPath (tid) { return `${this.reviewDir}/${tid}.verify.yaml` }
-  reviewYamlPath (tid) { return `${this.reviewDir}/${tid}.review.yaml` }
-  verifyRoundBriefPath (tid, round) { return `${this.reviewDir}/${tid}.round${round}.brief.md` }
+  reviewYamlPath (id) { return `${this.reviewDir}/${id}.review.yaml` }
   refIndexPath () { return `${this.refDir}/index.md` }
   reviewStatus (path) {                                  // '' when the file is missing
     const t = this.read(path)
     return t === null ? '' : topValue(t, 'status')
   }
   originOf (tid) { return this.fmOf(tid, 'origin') }
-  // What this node is waiting on a HUMAN for — one spelling, read by both `status`
-  // (which prints them) and `next` (which must never pick one: these transitions are
-  // the human's). Empty array = nothing parked on the user.
   approvedBy (path) {                                    // '' = field absent (legacy record)
     const t = this.read(path)
     return t === null ? '' : topValue(t, 'approved_by')
   }
 
-  specSealReady (tid) {
-    const text = this.read(this.verifyYamlPath(tid))
-    return text !== null && topValue(text, 'spec_digest') !== '' &&
-      topValue(text, 'task_evidence_digest') !== ''
-  }
-  resultSealReady (tid) {
-    const text = this.read(this.reviewYamlPath(tid))
-    return text !== null && topValue(text, 'spec_digest') !== '' &&
-      topValue(text, 'reviewed_commit') !== '' && topValue(text, 'task_evidence_digest') !== ''
+  resultSealReady (id) {
+    const text = this.read(this.reviewYamlPath(id))
+    return text !== null && topValue(text, 'reviewed_commit') !== ''
   }
   treeSealReady () {
     const text = this.read(this.treeYamlPath())
@@ -393,49 +380,12 @@ export class Project {
       topValue(text, 'tree_evidence_mode') !== '' && topValue(text, 'tree_evidence_digest') !== ''
   }
 
-  // Each entry: { kind, text }. A gate is PENDING only while its verdict is `passed` AND
-  // `approved_by: pending` — a record someone already decided (human/machine) is a closed
-  // past gate, and a legacy record (no field) binds nothing: neither may be presented as
-  // pending (that is how a reopened node's stale pass used to masquerade as fresh
-  // verification). `approve`/`confirm` = a sealed clean verdict with nothing to decide —
-  // the driver's approve step in every mode (v0.18.0), not a human wait. `escalated`
-  // always waits — for a ruling only a human can make.
-  humanWaits (tid) {
-    const st = this.statusOf(tid)
-    const vp = this.verifyYamlPath(tid); const rp = this.reviewYamlPath(tid)
-    const vst = this.reviewStatus(vp); const rst = this.reviewStatus(rp)
-    const out = []
-    if (st === 'draft' && vst === 'passed' && this.approvedBy(vp) === 'pending' && this.specSealReady(tid)) {
-      out.push({ kind: 'approve', text: 'spec verify passed and sealed — nothing to decide; the next turn takes it (grovespec approve TASK)'.replace('TASK', tid) })
-    }
-    if (vst === 'escalated') out.push({ kind: 'escalated', text: `spec verify escalated — needs a human ruling (${vp})` })
-    if (st === 'reviewed' && rst === 'passed' && this.approvedBy(rp) === 'pending' && this.resultSealReady(tid)) {
-      out.push({ kind: 'confirm', text: 'review passed and sealed — nothing to decide; the next turn takes it (grovespec approve TASK)'.replace('TASK', tid) })
-    }
-    if (rst === 'escalated') out.push({ kind: 'escalated', text: `review escalated — needs a human ruling (${rp})` })
-    return out
-  }
-
-  // Gates a machine took on the human's behalf and nobody has ratified yet. Surfaced by
-  // `status` and `validate` every run: an auto-approved node is not a human-approved one,
-  // and the difference stops being a warranty the moment it stops being visible.
-  unratified (tid) {
-    const out = []
-    for (const [label, p] of [['spec', this.verifyYamlPath(tid)], ['result', this.reviewYamlPath(tid)]]) {
-      const t = this.read(p)
-      if (t !== null && topValue(t, 'approved_by') === 'machine') out.push(label)
-    }
-    return out
-  }
-  followupCounts (tid) {
-    const out = []
-    for (const [label, p] of [['spec', this.verifyYamlPath(tid)], ['result', this.reviewYamlPath(tid)]]) {
-      const n = listItemCount(this.read(p) ?? '', 'followups')
-      if (n > 0) out.push(`${label} ${n}`)
-    }
-    return out
-  }
-  // Every followup across every gate record — the parked later-work, in one sweep.
+  // A package's result gate the machine took and nobody has ratified yet — named by `status`
+  // and `validate` every run: an auto-approved package is not a human-approved one.
+  unratified (id) { return this.approvedBy(this.reviewYamlPath(id)) === 'machine' }
+  // Every followup across every gate record — the parked later-work, in one sweep. Legacy:
+  // node records (before the package gate) carried them; a package record has none — the
+  // backlog is the issue files.
   // This is what `followups` lists and what routes `next` to plan once the tree is done:
   // parked work must never be invisible at the driver's terminal line.
   allFollowups () {
@@ -466,6 +416,20 @@ export class Project {
     const t = this.read(p)
     if (t === null) return 0
     return splitLines(t).filter(l => /^[ \t]*- \[ \]/.test(l)).length
+  }
+  // The same items at severity critical — read by the one parser `migrate issues` uses.
+  backlogUrgentCount (p) {
+    const t = this.read(p)
+    if (t === null) return 0
+    return splitLines(t).filter(l => legacyItemSeverity(l) === 'critical').length
+  }
+  // An open issue that can open a milestone: critical, or a request the person put off — plan's
+  // own rule (a milestone opens for main requirements, put-off items and critical defects).
+  // `high` waits for the person's pick: routing it let every retro's must-fix open the next
+  // milestone, and the loop ran on.
+  issueOpens (i) {
+    return i.status.toLowerCase() === 'open' &&
+      (/^critical$/i.test(i.severity.trim()) || /^request\b/i.test(i.source.trim()))
   }
   // ---- issues (the backlog — one file each, a kanban board's issue format) ----
   issueFiles () {                                        // ISSUE-N.md, by number
@@ -503,7 +467,13 @@ export class Project {
     const restructuring = this.backlogItemCount(this.restructuringPath)
     const requests = this.backlogItemCount(this.requestsPath)
     const issues = this.openIssues().length
-    return { followups, routed, findings, restructuring, requests, issues, total: followups + findings + restructuring + requests + issues }
+    // What among the legacy backlog can open a milestone — what the migrations turn into a
+    // critical issue: a findings/restructuring line tagged [critical], a security-hole followup.
+    // Counted apart so a project that has not migrated yet routes like one that has.
+    const unq = s => s.replace(/^(['"])(.*)\1$/, '$2').trim()
+    const urgent = this.backlogUrgentCount(this.findingsPath) + this.backlogUrgentCount(this.restructuringPath) +
+      all.filter(f => unq(f.category) === 'security-hole').length
+    return { followups, routed, urgent, findings, restructuring, requests, issues, total: followups + findings + restructuring + requests + issues }
   }
 
   // What GroveSpec itself owns or a host keeps for itself, relative to the root: the
@@ -515,22 +485,15 @@ export class Project {
   ownPaths () {
     const rel = p => p.slice(this.root.length + 1)
     return ['.grovespec', rel(this.tasksDir), rel(this.treePath), rel(this.briefPath), rel(this.convPath),
-      rel(this.refDir), rel(this.issuesDir), rel(this.findingsPath), rel(this.restructuringPath), rel(this.requestsPath),
+      rel(this.refDir), rel(this.issuesDir), rel(this.packagesDir), rel(this.findingsPath), rel(this.restructuringPath), rel(this.requestsPath),
       rel(this.reviewDir), ...HOST_PATHS]
   }
 
   forget () { this.#cache.clear() }        // after a write, re-read from disk
-  // A brownfield-mapped node that never entered a gate carries no evidence — exempt
-  // until its first review file appears (a reopened node re-enters the rules with it).
-  mappedExempt (tid) {
-    return this.originOf(tid) === 'mapped' &&
-      this.read(this.verifyYamlPath(tid)) === null &&
-      this.read(this.reviewYamlPath(tid)) === null
-  }
-  rankOf (tid) { return LIFECYCLE.indexOf(this.statusOf(tid)) }
-
   // ---- the tree gates (two questions, one record file) ----
-  hasSketch () { return this.taskFiles().some(f => this.fm(f, 'status') === 'sketch') }
+  // Planned nodes and no tree record at all: the first decomposition (greenfield plan #0).
+  // Later structure changes arm the gate through a fresh tree record (reopen tree).
+  hasSketch () { return this.read(this.treeYamlPath()) === null && this.taskFiles().some(f => this.fm(f, 'status') === 'planned') }
   hasMapped () { return this.taskFiles().some(f => this.fm(f, 'origin') === 'mapped') }
   // Any TASK-level gate record at all. Once node work has entered the gates, a mapped
   // survey was accepted de facto — pre-fidelity-era projects mid-build must not
@@ -540,7 +503,7 @@ export class Project {
   }
   treeYamlPath () { return `${this.reviewDir}/tree.verify.yaml` }
   // Which question the tree gate is asking right now:
-  //   'decomposition' — sketch nodes exist: is this the right decomposition? (D1–D5)
+  //   'decomposition' — planned nodes and no tree record yet: is this the right decomposition? (D1–D5)
   //   'fidelity'      — a pristine mapped (brownfield) tree: is it an accurate survey
   //                     of the code? (the map is an agent's claim too — never self-vouched)
   //   A fresh, undecided tree record also arms decomposition on an already-built tree:
@@ -589,68 +552,6 @@ export class Project {
       this.treeSealReady()
   }
 
-  // ---- readiness ----
-  unblocked (tid, stuck = () => false) {                 // 'yes' | 'no:<reason>'
-    // Inside an open work package a parent or blocker that is a member is built earlier in
-    // the same session (grovespec-package) — an order, not a wait (v0.30.0). Every step
-    // skill's readiness rule reads this answer, so the package's own order does not stop it.
-    // A member counts only while it can itself go on: ready by this same rule, no escalation
-    // waiting on the person, and not `stuck` by what the caller reads (a wait, another
-    // worktree's claim) — else the package is the pick while nothing in it can move (Codex
-    // 2026-11-09 F1). A cycle reads as not ready.
-    const pkg = packageState(this).openOf(tid)
-    const goes = new Map()
-    const deps = t => {
-      const p = this.parentOf(t)
-      if (p !== '' && !ready(p)) return `no:parent ${p} not done`
-      for (const b of this.blockedIdsOf(this.taskPath(t))) {
-        if (!ready(b)) return `no:blocked by ${b}`
-      }
-      return 'yes'
-    }
-    const ready = b => {
-      if (this.statusOf(b) === 'done') return true
-      if (pkg === null || !pkg.nodes.includes(b)) return false
-      if (!goes.has(b)) {
-        goes.set(b, false)
-        const escalated = [this.verifyYamlPath(b), this.reviewYamlPath(b)].some(r => this.reviewStatus(r) === 'escalated')
-        goes.set(b, deps(b) === 'yes' && !escalated && !stuck(b))
-      }
-      return goes.get(b)
-    }
-    return deps(tid)
-  }
-  // A draft reopened to change what it does goes to grow until grow has run since that
-  // reopen — a `grow TASK-N:` commit after it (v0.25.0). v0.24.0 read it off the spec
-  // instead ("grow while Overview→AC has not moved"), and other writers moved it: a tree
-  // gate fixing reopened drafts' Requirements sent 3 of 4 straight to verify, which then
-  // wrote the plan's change itself; a revise that wrote the change before reopening left
-  // a spec that never moved, so grow had nothing to write and the mark was deleted by hand
-  // to move on. Without git, or when git cannot answer, the spec reading stands.
-  needsGrow (tid) {
-    if (this.statusOf(tid) !== 'draft') return false
-    const vp = this.verifyYamlPath(tid)
-    const marked = topValue(this.read(vp) ?? '', 'reopened_spec_digest')
-    if (marked === '') return false
-    const grown = grownSince(this.root, vp, tid, marked, packageState(this).packages.filter(p => p.nodes.includes(tid)).map(p => p.id))
-    if (grown !== null) return !grown
-    const task = this.read(this.taskPath(tid))
-    return task !== null && specDigest(task) === marked
-  }
-  nextAction (tid) {
-    switch (this.statusOf(tid)) {
-      case 'sketch': return 'grow (detail → draft)'
-      case 'draft': return this.needsGrow(tid) ? 'grow (rewrite the reopened spec → verify)' : 'verify'
-      case 'approved': return 'implement'
-      case 'implemented': return 'review'
-      case 'reviewed': return 'fix (if issues) else review → seal → done'
-      case 'fixed': return 'review (re-run)'
-      case 'done': return this.roleOf(tid) === 'skeleton'
-        ? '— (children already sketched; grow to add beyond the spec)'
-        : '—'
-      default: return '?'
-    }
-  }
 }
 
 // One section's first non-blank line. Status is read at its first heading (it sits above
@@ -669,14 +570,30 @@ export function issueSection (text, name, first = false) {
 
 export const HOST_PATHS = ['.git', '.gitignore', '.gitattributes', '.claude', '.codex', '.agents', '.vscode', '.idea', 'CLAUDE.md', 'AGENTS.md']
 
-export const GATE_MSG = 'decomposition gate pending — sketch nodes exist but the tree has not passed its cold verify. Run grovespec-verify on the TREE first (fix → human approval); node work (grow/verify/implement) starts after that.'
-export const SURVEY_MSG = 'survey fidelity gate pending — this tree was mapped from existing code but never cold-verified against it. Run grovespec-verify on the TREE first (accuracy check → human approval); node work (revise/grow) starts after that.'
+export const GATE_MSG = 'decomposition gate pending — the tree (new, or changed by a plan) has not passed its cold verify. Run the tree gate first (grovespec-plan: fix → human approval); package work starts after that.'
+// A legacy backlog line (findings.md · restructuring.md · requests.md): `- [ ]`, then the item,
+// which may open with a severity tag. The ONE reading — the backlog count, the routing and
+// `migrate issues` share it, so an item means the same before and after it is migrated.
+export const LEGACY_UNCHECKED = /^([ \t]*- )\[ \]([ \t]?)(.*?)(\r?)$/
+export const LEGACY_SEVERITY = /^\[(low|medium|high|critical)\][ \t]*/i
+// The item's severity (its tag, else medium), or null when the line is no unchecked item.
+export function legacyItemSeverity (line) {
+  const m = LEGACY_UNCHECKED.exec(line)
+  if (m === null) return null
+  const tag = LEGACY_SEVERITY.exec(m[3].trim())
+  return tag ? tag[1].toLowerCase() : 'medium'
+}
+
+export const SURVEY_MSG ='survey fidelity gate pending — this tree was mapped from existing code but never cold-verified against it. Run its fidelity gate first (grovespec-init: accuracy check → human approval); package work starts after that.'
+// The skill that runs each tree gate: the decomposition belongs to plan, the brownfield
+// survey's fidelity check to init (redesign phase 2 — no separate verify step).
+export const treeSkill = kind => kind === 'fidelity' ? 'grovespec-init' : 'grovespec-plan'
 // The pending-gate message, worded by which question is armed — and by what is still
 // missing: once the cold verify passed, telling status/check readers to "run
-// grovespec-verify on the TREE first" sent them back to a gate already done (next words
+// the tree gate first" sent them back to a gate already done (next words
 // that state itself).
 export const treeGateMsg = P => {
   const kind = P.treeGateKind()
-  if (P.treeAwaitingHuman()) return `${kind === 'fidelity' ? 'survey fidelity' : 'decomposition'} gate — the cold verify passed; only your approval is missing (look at the tree, or on a re-verify the delta since your last approval, then grovespec approve tree --human). Node work starts after that.`
+  if (P.treeAwaitingHuman()) return `${kind === 'fidelity' ? 'survey fidelity' : 'decomposition'} gate — the cold verify passed; only your approval is missing (look at the tree, or on a re-verify the delta since your last approval, then grovespec approve tree --human). Package work starts after that.`
   return kind === 'fidelity' ? SURVEY_MSG : GATE_MSG
 }

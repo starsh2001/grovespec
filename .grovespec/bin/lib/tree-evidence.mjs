@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { fmValue, splitLines, treeRows } from './core.mjs'
-import { taskRefAssignment, visibleMarkdownLines } from './source-evidence.mjs'
+import { taskRefAssignment, visibleMarkdownLines } from './refs.mjs'
 import { git, ignoredState, repoState, showPrefix } from './git.mjs'
 
 export const TREE_EVIDENCE_PROTOCOL = 'grovespec-tree-evidence/v1'
@@ -43,7 +43,7 @@ function readTask (P, file) {
 function taskIdentity (P, file, mode) {
   const text = readTask(P, file)
   const target = P.tidOf(file)
-  if (mode === 'decomposition' && fmValue(text, 'status') === 'sketch') {
+  if (mode === 'decomposition' && fmValue(text, 'status') === 'planned') {
     let refs
     try { refs = taskRefAssignment(P, target) } catch (e) {
       throw new TreeEvidenceError(e.message)

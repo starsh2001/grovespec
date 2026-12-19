@@ -1,5 +1,5 @@
 # Structure profile — command-line tool
-<!-- Copied into conventions.md `### Structure` (in config.language) with the tree for this project's stack only. A difference the person asks for goes under "Deviations". Roots follow config paths (src · tests · docs). -->
+<!-- Copied into conventions.md `### Structure` (in config.language) with the tree for this project's stack only — kept a pattern with its example names, never one entry per feature. A difference the person asks for goes under "Deviations". Roots follow config paths (src · tests · docs). -->
 
 - **Code by command.** One module per command under `commands/` — it reads the parsed arguments and calls the logic. The logic lives in feature modules beside it (`sync/`, `report/`) that know nothing of arguments or the terminal, so tests call them directly.
 - **Splitting.** A feature splits when it holds two things a person would name separately, or two commands need different parts of it.

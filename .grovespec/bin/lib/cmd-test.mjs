@@ -8,6 +8,7 @@ import { cfgValue, splitLines } from './core.mjs'
 import { writeAtomic } from './project.mjs'
 import { git, inRepo, porcelainPaths, showPrefix } from './git.mjs'
 import { packageState, PACKAGE_ID } from './packages.mjs'
+import { setFields } from './cmd-package.mjs'
 
 const say = s => process.stdout.write(s + '\n')
 
@@ -94,13 +95,12 @@ export function reviewSkeletonCounters (P) {
     max: cfgInt(P, 'review', 'max_rounds', 30)
   }
 }
-function skeleton (P, tid) {
-  const rel = P.tasksDir.startsWith(`${P.root}/`) ? P.tasksDir.slice(P.root.length + 1) : P.tasksDir
+function skeleton (P, p) {
   const c = reviewSkeletonCounters(P)
   return [
-    `target: ${rel}/${tid}.md`, 'target_type: result', 'level: standard', `find_streak: ${c.find}`,
+    `target: ${p.id}`, 'target_type: result', `nodes: [${p.nodes.join(', ')}]`, 'level: standard', `find_streak: ${c.find}`,
     `plan_streak: ${c.plan}`, `max_rounds: ${c.max}`, '', 'round: 0', 'no_new_streak: 0',
-    'status: in-progress', '', 'rounds: []', '', 'open_issues: []', '', 'followups: []', '', 'adjudications: []', ''
+    'status: in-progress', '', 'rounds: []', '', 'open_issues: []', '', 'adjudications: []', ''
   ].join('\n')
 }
 
@@ -122,25 +122,18 @@ function upsertLastTest (text, cmd, exit, commit) {
   return lines.slice(0, start).concat(block, lines.slice(end)).join('\n') + '\n'
 }
 
-export function cmdTest (P, tid) {
-  if (tid === 'milestone') return testMilestone(P)
-  // `test WP-N` (v0.30.0): an open work package runs the suite once and records it into each
-  // of its nodes not yet done — a done node's closed record is left as its gate sealed it. A
-  // run for one member records into them all as well: the suite is the project's, and a
-  // member whose run predates a sibling's fix would fail its approve (Codex 2026-11-09 F3).
-  // A package no longer open runs nothing — its nodes go one by one (F2).
-  let members = tid === '' ? [] : [tid]
-  let via = null
-  if (tid !== '') {
-    const byId = PACKAGE_ID.test(tid)
-    if (!byId && P.read(P.taskPath(tid)) === null) { say(`no such node: ${tid}`); return 2 }
+// `test WP-N` records one run into the package's result record (born here when the build
+// hands over — the review's round 1 reuses it) and moves an open package to review: the
+// build is handed over. Bare `test` only runs.
+export function cmdTest (P, id) {
+  if (id === 'milestone') return testMilestone(P)
+  let p = null
+  if (id !== '') {
+    if (!PACKAGE_ID.test(id)) { say(`'${id}' is not a package — tests are recorded per package (grovespec test WP-N), or run bare (grovespec test)`); return 2 }
     const st = packageState(P)
-    for (const m of st.problems) say(m)
-    if (st.problems.length) { say('the package ledger has the problem above — nothing was run'); return 2 }
-    const p = byId ? st.packages.find(x => x.id === tid) ?? null : st.openOf(tid)
-    if (byId && p === null) { say(`no such package: ${tid}`); return 2 }
-    if (byId && !p.open) { say(`${tid} is ${p.dropped !== '' ? 'dropped' : p.closed !== '' ? 'closed' : 'done'} — no run is recorded into it; its nodes run one by one (grovespec test TASK-N)`); return 2 }
-    if (p !== null) { members = p.nodes.filter(t => t === tid || P.statusOf(t) !== 'done'); via = byId ? null : p.id }
+    p = st.byId(id)
+    if (p === null) { say(`no such package: ${id}`); return 2 }
+    if (!p.live) { say(`${id} is ${p.status} — a run is recorded only into an open package`); return 2 }
   }
   const cmd = testCommand(P)
   if (cmd === '') {
@@ -153,27 +146,25 @@ export function cmdTest (P, tid) {
   if (out !== '') process.stdout.write(out.endsWith('\n') ? out : out + '\n')
   const exit = r.status ?? 1
   say(`test: exit ${exit} (${exit === 0 ? 'pass' : 'FAIL'})`)
-
-  if (members.length) {
+  if (p !== null) {
     let commit = ''
     if (inRepo(P.root)) {
       const head = git(P.root, ['rev-parse', 'HEAD'])
       if (head.ok) commit = head.out.trim()
     }
     mkdirSync(P.reviewDir, { recursive: true })
-    let born = false
-    for (const m of members) {
-      const yamlPath = P.reviewYamlPath(m)
-      const existing = P.read(yamlPath)
-      writeAtomic(yamlPath, upsertLastTest(existing ?? skeleton(P, m), cmd, exit, commit))
-      writeAtomic(`${P.reviewDir}/${m}.test.log`, out)
-      if (members.length === 1) say(`recorded → ${yamlPath} (last_test) + ${m}.test.log`)
-      born ||= existing === null
-    }
-    if (members.length > 1) say(`recorded → last_test + <id>.test.log for ${members.join(' · ')}${via === null ? '' : ` (${tid} is in ${via} — one run counts for its open nodes)`}`)
-    if (born) {
+    const yamlPath = P.reviewYamlPath(p.id)
+    const existing = P.read(yamlPath)
+    writeAtomic(yamlPath, upsertLastTest(existing ?? skeleton(P, p), cmd, exit, commit))
+    writeAtomic(`${P.reviewDir}/${p.id}.test.log`, out)
+    say(`recorded → ${yamlPath} (last_test) + ${p.id}.test.log`)
+    if (existing === null) {
       const c = reviewSkeletonCounters(P)
       say(`new record: find_streak ${c.find} · plan_streak ${c.plan} · max_rounds ${c.max} (config review:)`)
+    }
+    if (p.status === 'open') {
+      const text = setFields(P.read(p.file), { status: 'review' })
+      if (text !== null) { writeAtomic(p.file, text); say(`${p.id}: open → review (the build is handed over)`) }
     }
   }
   return exit === 0 ? 0 : 1

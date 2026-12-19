@@ -7,7 +7,7 @@
 // path under it any commit touched) + 1, never below what this repository already issued —
 // the shared floor in the git common dir, so two worktrees never hand out the same number.
 import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { repoState, shallowState, showPrefix, allTouchedPaths, gitFailure } from './git.mjs'
+import { repoState, shallowState, showPrefix, allTouchedPaths, allSubjects, gitFailure } from './git.mjs'
 import { sharedContext, readState, writeState, withSharedLock, STATE_REMEDY } from './shared.mjs'
 
 const say = s => process.stdout.write(s + '\n')
@@ -15,7 +15,7 @@ const say = s => process.stdout.write(s + '\n')
 export const ISSUE_TYPES = ['bug', 'improvement']
 export const ISSUE_SEVERITIES = ['low', 'medium', 'high', 'critical']
 export const ISSUE_SOURCES = ['retro', 'review', 'survey', 'request', 'hand-edit']
-const USAGE = `usage: grovespec issue add --type ${ISSUE_TYPES.join('|')} --source ${ISSUE_SOURCES.join('|')}[ — <where>] [--severity ${ISSUE_SEVERITIES.join('|')}] [--nodes TASK-a,TASK-b] [--body <file>] <title…>  (the description: --body <file>, else stdin)`
+const USAGE = `usage: grovespec issue add --type ${ISSUE_TYPES.join('|')} --source ${ISSUE_SOURCES.join('|')}[ — <where>] --severity ${ISSUE_SEVERITIES.join('|')} [--nodes TASK-a,TASK-b] [--body <file>] <title…>  (the description: --body <file>, else stdin)`
 
 // The file, section by section, in the board's order. An empty section keeps the board's
 // own shape (a blank line where the value would be).
@@ -34,10 +34,17 @@ export function sourceValue (raw) {
 }
 
 // Allocate `count` consecutive ids. { ids } or { refused } — a refusal has written nothing.
-export function allocateIssueIds (P, count) {
+export const allocateIssueIds = (P, count) => allocateIds(P, { name: 'ISSUE', files: P.issueFiles(), key: '#issues' }, count)
+
+// One number line per kind (ISSUE · WP), never reused: the highest any file or the project's
+// history ever held, and the repository's shared floor (another worktree's id not yet here).
+// `extra` adds what else names an id (a package's gate commits, the legacy package ledger).
+export function allocateIds (P, { name, files, key, extra = [] }, count) {
   let hi = 0
-  const seen = p => { const m = /(?:^|\/)ISSUE-([0-9]+)\.md$/.exec(p); if (m) hi = Math.max(hi, Number(m[1])) }
-  for (const f of P.issueFiles()) seen(f)
+  const re = new RegExp(`(?:^|/)${name}-([0-9]+)\\.md$`)
+  const seen = p => { const m = re.exec(p); if (m) hi = Math.max(hi, Number(m[1])) }
+  for (const f of files) seen(f)
+  for (const n of extra) hi = Math.max(hi, n)
   const rs = repoState(P.root)
   if (rs === 'broken') return { refused: `git did not answer (${gitFailure()}); an id issued over unread history could collide` }
   let floor = 0
@@ -46,20 +53,23 @@ export function allocateIssueIds (P, count) {
     if (sh !== 'full') return { refused: sh === 'shallow' ? 'this is a shallow clone, so burned numbers behind the cut are invisible; unshallow it (git fetch --unshallow), then re-run' : 'git rev-parse --is-shallow-repository failed' }
     const prefix = showPrefix(P.root)
     const paths = allTouchedPaths(P.root)
-    if (prefix === null || paths === null) return { refused: 'reading history failed (git >= 2.31 is required for merge-aware paths); an id issued over unread history could collide' }
-    // Any ISSUE-N.md the project's history ever held counts, wherever it sat: the issues dir
-    // can move, and a fresh clone has no shared floor to remember the old dir's numbers.
+    const subjects = allSubjects(P.root)
+    if (prefix === null || paths === null || subjects === null) return { refused: 'reading history failed (git >= 2.31 is required for merge-aware paths); an id issued over unread history could collide' }
+    // Any file of this kind the project's history ever held counts, wherever it sat: the
+    // directory can move, and a fresh clone has no shared floor to remember the old numbers.
     for (const p of paths) if (p.startsWith(prefix)) seen(p)
+    const sub = new RegExp(`^[a-z]+ ${name}-([0-9]+): `)
+    for (const s of subjects) { const m = sub.exec(s); if (m) hi = Math.max(hi, Number(m[1])) }
     const ctx = sharedContext(P.root)
     if (ctx.state === 'broken') return { refused: 'git did not answer where the repository\'s shared state lives (git rev-parse --git-common-dir)' }
     if (ctx.state === 'repo') {
-      // The issue number line sits beside the node one, keyed apart (`<project>#issues`).
-      const key = `${ctx.project}#issues`
+      // Each number line sits beside the node one, keyed apart (`<project>#issues`).
+      const k = `${ctx.project}${key}`
       const r = withSharedLock(ctx, () => {
         const st = readState(ctx)
         if (st.broken) return { broken: st.broken }
-        const f = st.data.ids[key] ?? 0
-        st.data.ids[key] = Math.max(hi, f) + count
+        const f = st.data.ids[k] ?? 0
+        st.data.ids[k] = Math.max(hi, f) + count
         writeState(ctx, st.data)
         return { floor: f }
       })
@@ -69,7 +79,7 @@ export function allocateIssueIds (P, count) {
     }
   }
   const first = Math.max(hi, floor) + 1
-  return { ids: Array.from({ length: count }, (_, i) => `ISSUE-${first + i}`) }
+  return { ids: Array.from({ length: count }, (_, i) => `${name}-${first + i}`) }
 }
 
 // Create, never replace: staged beside the target, published by hard link (EEXIST on an
@@ -114,11 +124,15 @@ export function cmdIssue (P, args) {
   }
   const title = words.join(' ').trim()
   const type = opt['--type'] ?? ''
-  const severity = opt['--severity'] ?? 'medium'
+  // No default: the severity decides whether the issue can open a milestone (`next` routes
+  // only critical · request to plan), so every writer states it — a default of medium
+  // once parked a retro's data-loss finding where no plan would see it.
+  const severity = opt['--severity'] ?? ''
   const source = sourceValue(opt['--source'] ?? '')
   const nodes = (opt['--nodes'] ?? '').split(/[\s,]+/).filter(Boolean)
   const refuse = m => { say(`${m} — nothing was written`); say(USAGE); return 2 }
   if (!ISSUE_TYPES.includes(type)) return refuse(`--type '${type}' — use ${ISSUE_TYPES.join('|')}`)
+  if (severity === '') return refuse(`--severity is required — ${ISSUE_SEVERITIES.join('|')}, by the bar in FORMATS.md "Issues" (it decides whether the issue can open a milestone)`)
   if (!ISSUE_SEVERITIES.includes(severity)) return refuse(`--severity '${severity}' — use ${ISSUE_SEVERITIES.join('|')}`)
   if (source === null) return refuse(`--source '${opt['--source'] ?? ''}' — use ${ISSUE_SOURCES.join('|')}, optionally followed by ' — <where>'`)
   const badNode = nodes.find(t => !/^TASK-[0-9]+$/.test(t))

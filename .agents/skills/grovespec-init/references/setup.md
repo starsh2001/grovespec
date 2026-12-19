@@ -36,7 +36,7 @@ Question + options = `interview` payload `[2]`.
 - `balanced` → 1 if the model running init is the Claude 5.5 generation or newer (or an equivalent current frontier model), else 2
 - `thorough` → 2
 
-Never write `models`: every reviewer inherits the session model (a `models` block already in config was set by hand and stays). N is a default, not a lock — a person may edit the numbers in config. A target at `full` level runs a find streak of at least 2 whatever config says (grovespec-review and grovespec-verify apply it). **Reconfigure re-asks Q2–Q4** and re-derives N; when it differs from the number in config, say the old and the new.
+Never write `models`: every reviewer inherits the session model (a `models` block already in config was set by hand and stays). N is a default, not a lock — a person may edit the numbers in config. **Reconfigure re-asks Q2–Q4** and re-derives N; when it differs from the number in config, say the old and the new.
 
 ## Q5 — Edit-routing hook → `grovespec hooks install|remove`
 Question + options = `interview` payload `[3]` — install the advisory routing hook: on each edit to the product (code and resources — anything outside GroveSpec's own files) it injects which node owns the file and whether the edit touches that node's Contract surface, and flags an edit made outside any GroveSpec step while the milestone is open. Never blocks; registered in **this project's** `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex) only; silenced by one config line, removed by one command.

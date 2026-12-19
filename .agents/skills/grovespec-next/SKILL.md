@@ -1,82 +1,80 @@
 ---
 name: grovespec-next
-description: Runs the next GroveSpec step for you — asks the runtime which node and which step is due, invokes that ONE step skill, and stops. Its last line is NOTHING_TO_WORK when nothing can proceed without you, so a queue runner or loop can stop on it. It stops at decisions, never at stages — a gate that came out clean with nothing to decide is taken on the record (approved_by machine, never counted as your approval) and the loop goes on; it stops only where a decision is genuinely yours (an ambiguous requirement · a product behavior or scope choice · accepting an unmet requirement), asked with the issue, the options, their impact and a recommendation. How often it asks follows config `disposition.ask` (decisions · details · auto); "auto" in the same invocation ("자동으로", "그냥 진행해", "next auto") takes recommended options for that run; risky decisions (deleting data, security, anything irreversible) always stop. Use when the user wants to "do the next thing / just keep going / continue the build / grovespec next / 다음 작업 진행 / 알아서 이어서 해줘 / 자동으로 진행 / 다음 단계 실행", or wants one repeatable command to drive the build from a script.
+description: Runs the next GroveSpec step for you — asks the runtime which package (or tree-wide step) is due and which phase, invokes that ONE skill, and stops. Its last line is NOTHING_TO_WORK when nothing can proceed without you, so a queue runner or loop can stop on it. It stops at decisions, never at stages — a gate that came out clean with nothing to decide is taken on the record (approved_by machine, never counted as your approval) and the loop goes on; it stops only where a decision is genuinely yours (an ambiguous requirement · a product behavior or scope choice · accepting an unmet requirement), asked with the issue, the options, their impact and a recommendation. How often it asks follows config `disposition.ask` (decisions · details · auto); "auto" in the same invocation ("자동으로", "그냥 진행해", "next auto") takes recommended options for that run; risky decisions (deleting data, security, anything irreversible) always stop. Use when the user wants to "do the next thing / just keep going / continue the build / grovespec next / 다음 작업 진행 / 알아서 이어서 해줘 / 자동으로 진행 / 다음 단계 실행", or wants one repeatable command to drive the build from a script.
 ---
 
 # grovespec-next
 
-Runs **one** step — the one that's due — and stops. You don't have to know which node or which skill; the runtime does.
+Runs **one** step — the one that is due — and stops. You don't have to know which package or which skill; the runtime does.
 
 > **Language: read it first.** Read `language:` from `.grovespec/config.yaml` (or `node .grovespec/bin/grovespec.mjs lang`) and write **every** reply in that language. These files are English; your output is not.
 
 ## What it is
-A driver over the ten step skills, and nothing more: **it carries no rules of its own** — each step's rules live in that step's skill, and duplicating them here is exactly the drift GroveSpec exists to stop. Repetition isn't its job either (§ *Looping it*) — one step per invocation is what keeps each session bounded (WORKFLOW §5).
+A driver over the step skills, and nothing more: **it carries no rules of its own** — each step's rules live in its skill. One step per invocation is what keeps each session bounded (WORKFLOW §5): a package's build, its review and its fix are separate sessions.
 
 ## What stops the loop: a decision, never a stage
-The rule and the shape of the ask are one paragraph in `FORMATS.md` "The step report" (*A decision, not a stage*): the person is stopped only where a decision is genuinely theirs — an ambiguous requirement, a product behavior or scope choice, accepting an unmet or unverifiable requirement — and the ask carries **the issue · the options · each option's impact · the recommended one**. A gate that came out clean within the agreed requirements is **not** a decision: its verdict is recorded and the build goes on. No issue, no ask.
+The rule and the shape of the ask are `FORMATS.md` "The step report" (*A decision, not a stage*): the person is stopped only where a decision is genuinely theirs, asked as **the issue · the options · each option's impact · the recommended one**. A gate that came out clean inside the agreed requirements is not a decision: its verdict is recorded and the build goes on.
 
-**A clean gate is taken on the record, in both modes — by the gate skill itself, in the turn that sealed it.** verify and review end a clean pass with `pin` → the gate commit → `node .grovespec/bin/grovespec.mjs approve TASK-N`, which flips the status and writes `approved_by: machine` — the cold verdict, recorded as the machine's and never as the person's (`FORMATS.md` "`approved_by` states"). `grovespec next` names that same `grovespec approve TASK-N` only for a record left sealed but untaken — an interrupted turn, or a record from before the skills took it themselves; run it then exactly as the skill would: add one Change-Log line saying so, then **commit those bytes as `approve TASK-N: <summary>`** (the decision-turn shape — `FORMATS.md` "Commits"; a `ratify` turn commits as `ratify TASK-N: …` the same way). Never edit that field by hand, and never call such a node approved without the word *machine* — `status`/`validate` keep naming it until someone runs `grovespec ratify`.
+**A clean gate is taken on the record by the skill that sealed it, in that turn**: review ends a clean pass with `pin` → its commit → `grovespec approve WP-N`, recorded `approved_by: machine` — never the person's approval; `status` names it until someone runs `grovespec ratify WP-N`. `next` names that same approve only for a record left sealed but untaken (an interrupted turn); run it exactly as the skill would and commit as `approve WP-N: <goal>`. Never edit a status by hand.
 
 ## Two modes — from `disposition.ask`
-Which decisions stop the loop is `FORMATS.md` *Three kinds of decision*: GroveSpec's own never, risky ones always, product ones per config `disposition.ask` (absent = `decisions`).
-
-**Ask — `decisions` or `details`.** Each product decision of that tier stops for the person: the step skill asks it in the four-part shape through the host's question tool, and the loop waits for the answer — only an ask written into the closing, on a host with no question tool, ends the loop (§4). Nothing else stops the loop — not a clean gate, not a step's new-session recommendation, not a parked followup.
-
-**Auto — `disposition.ask: auto`, or "auto" in *this* invocation** ("그냥 진행해", "자동으로", `next auto` — that run only). Use `next --auto`; the step skill **takes a decision that carries a recommended option**, recording what was taken and why, and stops only at a risky decision or **a question with no defensible recommendation** (a name, a policy, a constraint the project genuinely hasn't decided).
+Which decisions stop the loop is `FORMATS.md` *Three kinds of decision*: GroveSpec's own never, risky ones always, product ones per `disposition.ask` (absent = `decisions`).
+- **Ask** (`decisions` · `details`): each product decision of that tier stops for the person — asked through the host's question tool, the loop waiting for the answer.
+- **Auto** (`disposition.ask: auto`, or "auto" in *this* invocation): use `next --auto`; the step takes a decision that carries a recommended option, recording what it took and why, and stops only at a risky decision or a question with no defensible recommendation.
 
 In both modes:
-- **Only clean.** `approve` refuses an escalated record or one carrying open issues. Approving past a finding is deleting it — report a refusal, don't route around it.
-- **A refused gate is not a stopped build.** Those two refusals send the work to *different* places, and only one of them is yours to end on: **open issues are ordinary progress** — the record stays `reviewed`/`in-progress` and the next step is `grovespec-fix` (or this cycle's fix phase), which runs like any other. **`escalated` is the human's** — but it means one thing only: the cycle spent its `max_rounds` without closing — confirmed defects inside the budget are not one.
-- **Put off is an issue.** A request the person puts off, or one that arrives between steps for the next milestone, is recorded with `grovespec issue add --type improvement --source request` (their words, dated) — never worked by the loop.
-- **The tree gate and plan's disposition confirm stay the human's in both modes** — a decomposition and a disposition *are* scope choices; let `grovespec-verify` / `grovespec-plan` ask them, with the tree or the table as the issue.
-- **A step resumes where its record stands — a new run never restarts a cycle.** A review/fix cycle's state file carries its phase, current item, and counters; the step skill continues from them. A new session is a new context, not a new sweep.
-- **The record list is not the loop's queue.** `followups` (improvements · harmless bugs) never becomes work because the loop had nothing else to do — a gate that closed with only record-list items left is a **pass**, and the only route from that list into the build is the user picking an item at a planning pass. In ask mode that pick *is* a decision, so the terminal routes to `grovespec-plan`; in auto mode nobody is there to pick, and the runtime agrees: with every node done and only record-category items parked, `next --auto` answers *nothing runnable* (naming the list). Routed must-fix work, unclassified legacy items, the brownfield backlogs and fresh signals still route to plan in every mode — until a plan has ruled on them: parked work the newest plan kept parked, untouched since, answers *nothing runnable* (naming that plan).
+- **Only clean.** `approve` refuses an escalated record or one with open issues. Approving past a finding is deleting it — report the refusal, don't route around it.
+- **Open must-fix items are ordinary progress** (`WP-N fix`); **`escalated` is the person's** — and means only that a cycle spent its budget, or one fix failed twice.
+- **The tree gate stays the person's in every mode** — a decomposition is a scope choice. So does plan's disposition table.
+- **Put off is an issue.** A request the person puts off, or one that arrives between steps, is recorded with `grovespec issue add --type improvement --severity medium --source request` — never worked by the loop.
+- **A step resumes where its record stands** — a new session is a new context, not a new sweep.
 
-Say the mode in the invocation when you call a step skill: **ask** — put each decision of the tier to the user in the four-part shape; **auto** — take marked recommendations and record what was taken, stop on a risky decision or a question with no recommendation. In both, a gate with nothing to decide is taken on the record (`approve`, machine) in that same turn, never asked.
+Say the mode when you call a step skill: **ask** — put each decision of the tier to the person; **auto** — take marked recommendations and record them, stop on a risky decision or a question with no recommendation.
 
 ## 1. Check the floor
-`node .grovespec/bin/grovespec.mjs validate` — non-zero → **stop**: state the problems, then close with `NOTHING_TO_WORK — validate: <the first problem>`. This is the **one** place that token is written without a `next` answer to read it from — the floor is broken, so the machine's own answer can't be trusted, and re-entering the loop would just hit the same wall. Never build on a broken tree; automation multiplies the damage.
+`node .grovespec/bin/grovespec.mjs validate` — non-zero → **stop**: state the problems, then close with `NOTHING_TO_WORK — validate: <the first problem>`. This is the **one** place that token is written without a `next` answer to read it from.
 
 ## 2. Ask what's due
-`node .grovespec/bin/grovespec.mjs next` (auto mode: `next --auto`) — it answers one of:
-- `next: TASK-N (name) <status> → <skill>` — run it (§3). It may also list what's waiting on the human, and nodes another worktree holds or finished on a branch not merged here (skipped here); carry those into your report. The step may be `grovespec approve` — a sealed clean gate, taken on the record in either mode.
-- `next: WP-N (…) → grovespec-package (model: <model>)` — an open work package: run `grovespec-package` (§3). The model is the session's — a driver that can choose one opens the session with it.
-- `next: tree → grovespec-verify (…)` — a tree gate is armed (decomposition, or the brownfield survey's fidelity) — run `grovespec-verify` on the tree (§3).
-- `next: recheck — …` — a contract change landed and its candidates are armed — run `grovespec-recheck` (§3): one step judges reach for them all; only judged-touched nodes reopen. Same in both modes.
-- `next: align — …` — a `hotfix:` commit still owes its spec — run `grovespec-revise` §D on the commits it names (§3). Same in both modes.
-- `next: retro — …` — every node is done and the milestone owes its closing look — run `grovespec-retro` (§3).
-- `next: plan — …` — the planning pass is due — run `grovespec-plan` (§3). Its decisions (the disposition confirm, the tree gate it ends on) stay the human's in both modes.
-- `nothing runnable — …` — **stop** and go to §4. The reason is on the line: everything done with nothing parked · everything blocked, or held by another worktree (a node, or the tree-wide step that is due) · waiting on you (an escalation or the tree gate, per node).
+`node .grovespec/bin/grovespec.mjs next` (auto mode: `next --auto`). Its answers, and what you run:
 
-Take its answer as given. **Don't re-derive the pick**, and don't pick a different node because one looks more interesting. Only the user naming a node overrides it.
+| `next` answered | run |
+|---|---|
+| `next: tree → grovespec-plan (the decomposition gate)` | `grovespec-plan` §Tree gate |
+| `next: tree → grovespec-init (the survey fidelity gate)` | `grovespec-init` §Fidelity gate |
+| `next: align — …` | `grovespec-revise` §C on the hotfix commits it names |
+| `next: WP-N start → grovespec-package (model: m)` | `grovespec-package` §1 — the scope gate, then the build |
+| `next: WP-N build → grovespec-package (model: m)` | `grovespec-package` §2 |
+| `next: WP-N review → grovespec-review` | `grovespec-review` |
+| `next: WP-N fix → grovespec-fix` | `grovespec-fix` |
+| `next: WP-N review → grovespec approve WP-N (…)` | the approve command — a sealed clean gate left untaken |
+| `next: retro — …` | `grovespec-retro` |
+| `next: plan — …` | `grovespec-plan` |
+| `nothing runnable — …` · `nothing decidable — …` | **stop** — §4 |
+
+The model in a package answer is the session's — a driver that can choose one opens the session with it. An answer may also list packages waiting on you, held by another worktree, or closed on a branch not merged here; carry those into your report.
+
+Take its answer as given. **Don't re-derive the pick.** Only the user naming a package overrides it.
 
 ## 3. Run that one step
-Invoke the named **step** in this session — a skill, or a decision command like `grovespec approve` (never as a subagent — verify·review spawn their cold reviewers, and nesting silently degrades them to a warm self-check). It owns everything from here: its preconditions, its questions, its output. A decision turn ends the same way every skill does: its commit (`FORMATS.md` "Commits"), then the two commands below.
-
-When it finishes, run **two** commands:
-- `validate` — if the step broke something, say so rather than reporting a clean run.
-- **`grovespec next` again, with the SAME flags as §2's run** — auto mode re-runs `next --auto`. Its answer, not your reading of the situation, decides §4's last line. (The two modes answer differently at the terminal — the record list ends an auto run and routes an ask run to plan — and a flag dropped here switches the build's mode mid-loop.)
+Invoke the named step in this session — never as a subagent (review and the tree gate spawn cold reviewers, and nesting degrades them to a warm self-check). It owns everything from here. Then run:
+- `validate` — if the step broke something, say so.
+- **`grovespec next` again, with the SAME flags as §2** — its answer, not your reading, decides §4's last line.
 
 ## 4. Report, then the final line
-**After the step, `node .grovespec/bin/grovespec.mjs claim end`** — the step's mark ends (harmless when the step already ended it).
+Run `node .grovespec/bin/grovespec.mjs claim end` (harmless when the step already ended it). The step's own closing (`FORMATS.md` "The step report") *is* the report — add only what the driver knows. When nothing ran, say in that shape what is waiting on the person.
 
-**Report.** When a step skill ran, its own step-report closing (`FORMATS.md` "The step report") *is* the report — don't re-summarize it; add only what the driver knows. Machine-taken gates are not re-listed — their backlog is named once, at the milestone's retro. When nothing ran, say in that same closing shape what is waiting on the human (each item: what it is · the issue in one line · what's needed).
-
-Then the last line — **read it off the `grovespec next` you just ran, don't decide it**:
+Then the last line — **read it off the `grovespec next` you just ran**:
 
 | that run answered | your last line |
 |---|---|
-| `nothing runnable — …` | exactly `NOTHING_TO_WORK — <the reason it gave>` |
-| anything else (`next: TASK-N …` · `next: WP-N …` · `next: tree …` · `next: recheck …` · `next: align …` · `next: retro …` · `next: plan …`) | **no final line at all** — end with that `next: …` so the loop keeps going |
+| `nothing runnable — …` · `nothing decidable — …` | exactly `NOTHING_TO_WORK — <the reason it gave>` |
+| any `next: …` | **no final line** — end with that `next: …` so the loop keeps going |
 
-One exception, and only this one: **a decision you put to the user is still unanswered when your turn ends** — asked in your closing because the host has no question tool (a step skill's four-part ask in ask mode, or in auto mode a question with no recommended option). Then close with `NOTHING_TO_WORK — waiting on you: <the issue>` even though `next` still names a step. **A question asked through the host's question tool never ends on the token** — a blocking tool already returned its answer, and an async one's answer comes back as your next message; keep going from it.
+One exception: **a decision you put to the user is still unanswered when your turn ends** (asked in your closing because the host has no question tool). Then close with `NOTHING_TO_WORK — waiting on you: <the issue>`. A question asked through the host's question tool never ends on the token.
 
-Three things that are **not** reasons to stop, because each has already been handled:
-- **A step skill recommending a new session.** They all do, and they are right to — but `@new` in the loop *is* that new session. The recommendation is addressed to a person driving by hand.
-- **A gate the machine took** (`approved_by: machine`). It is recorded and resurfaced every run; the build proceeds.
-- **A gap or open question the step parked in the record** (an `accepted-gap` ruling, a followup). Those are later work by design — `next` knows, and it still named a step.
+Not reasons to stop: a step recommending a new session (`@new` in the loop *is* that session) · a gate the machine took · an issue the step filed.
 
-**Write that token nowhere else in the reply** — a loop substring-matches the whole response, so a mention in passing stops it early.
+**Write that token nowhere else in the reply** — a loop substring-matches the whole response.
 
 ## Looping it
 ```
@@ -85,4 +83,4 @@ Three things that are **not** reasons to stop, because each has already been han
   grovespec next
 @end
 ```
-`@new` per iteration gives each step a fresh session. Ask mode stops at every decision that is the person's — **that is the method working, not a failure** — and at nothing else; a clean gate is recorded and passed through. Auto runs further still, taking recommended options too, and hands back `approved_by: machine` nodes and recorded decisions that resurface every run until a person ratifies (why that trade is stated instead of silent: METHODOLOGY §9).
+`@new` per iteration gives each step a fresh session. Ask mode stops at every decision that is the person's — that is the method working — and at nothing else. Auto runs further and hands back `approved_by: machine` packages and recorded decisions that resurface until a person ratifies (METHODOLOGY §9).

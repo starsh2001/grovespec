@@ -9,8 +9,8 @@
   - If the code *resists* a clean tree (no clear entry point · a god-module doing everything · a circular dependency · dead code), **map it as-is anyway — never fabricate a tidy hierarchy it lacks.** Every later task would inherit the lie.
   - Record the structural problem as an issue (step 8) instead — the tree stays honest, the fix-direction isn't lost.
 - **Uncertain → mark it as a gap.** Where the code doesn't pin down behavior, don't fill it with a guess — mark it (a `(gap)` AC item).
-- **Map reality, park the defects.** The tree maps what *exists* (all `done`). What's *wrong with* it — bugs · duplications · doc↔code disagreements (node-level), or structural problems (tree-level) — does **not** go in the tree; it's parked as issues (step 8), for a later plan to offer. An issue gets picked; a note buried in brief risks gets lost.
-- **Greenfield's "top layer + hypothesis" doesn't apply here.** That rule is about not pre-baking what's *not built yet*. Code is already-built, verified structure, so map it *as-is* (all `done`). If the code is huge, map from the top and dig deeper into a region when you work on it — the reason is *cost·need*, not lack of verification.
+- **Map reality, park the defects.** The tree maps what *exists* (all `built`). What's *wrong with* it — bugs · duplications · doc↔code disagreements (node-level), or structural problems (tree-level) — does **not** go in the tree; it's parked as issues (step 8), for a later plan to offer. An issue gets picked; a note buried in brief risks gets lost.
+- **Greenfield's "top layer + hypothesis" doesn't apply here.** That rule is about not pre-baking what's *not built yet*. Code is already-built, verified structure, so map it *as-is* (all `built`). If the code is huge, map from the top and dig deeper into a region when you work on it — the reason is *cost·need*, not lack of verification.
 
 ## Steps
 
@@ -42,10 +42,10 @@ So that another node can use this one *without seeing the internals*:
 - **Watch for bugs**: pin the code's *current* behavior as the contract, but if it's an *obvious bug*, don't freeze it into the contract — write its AC item as a `(gap)` (the contract doesn't promise it yet) and park the bug as an issue (`--type bug`) for a later `revise`. (Code-first, but don't enshrine a bug as a contract.)
 
 ### 5. Fill the meta
-- `status: done` — it's already-working code.
-- `origin: mapped` — this node was mapped, not gated; `validate`'s status↔evidence checks exempt it (until a later revise sends it through a real gate).
+- `status: built` — it's already-working code.
+- `origin: mapped` — this node was mapped from the code, not built by a package; it arms the survey fidelity gate.
 - `role`: skeleton if it holds children, feature if it's actual behavior.
-- `blocked_by`: the number of a shared node it uses — **never its own descendant**. A parent already comes before its children, so a facade that calls every module it holds lists none of them (`validate` refuses it: the two would wait on each other once both reopen).
+- `blocked_by`: the number of a shared node it uses — **never its own descendant**. A parent already comes before its children, so a facade that calls every module it holds lists none of them (`validate` refuses it: the two would wait on each other).
 - `refs: []` — a brownfield survey is grounded in code, not an intent record. Write the explicit empty list even when brought-in docs exist; doc↔code disagreements become issues, not the mapped node's source criteria.
 - `tdd`: existing code is usually `false` + `tdd_skip_reason` ("existing code, documenting the contract after the fact; tests to follow"). Validation·test gaps go unchecked in the AC·Subtasks.
 
@@ -60,8 +60,8 @@ So that another node can use this one *without seeing the internals*:
 - **Risks vs findings — don't blur them.** A brief *risk* is *where it might break* (standing danger that shapes future work). A concrete *defect you can already point at* (a bug · a duplication · a doc↔code clash · a structural tangle) is **not** a risk — it goes in the backlog (step 8) with a fix-path.
 
 ### 8. Park the findings (issues)
-Everything the mapping turned up that's *wrong with* the code — gathered from steps 1·3·4 and `ref-docs.md`'s doc↔code check — becomes one issue each, one family to an issue: `node .grovespec/bin/grovespec.mjs issue add --type bug|improvement --source "survey — <where>" --nodes TASK-… <title>`, the description on stdin (`FORMATS.md` "Issues"). A bug is `bug`; a duplication, a doc↔code mismatch (say which side is wrong) and structural debt (name the split·merge·move) are `improvement`.
-The tree stays all-`done` (reality); the issues hold the work to make it *right*.
+Everything the mapping turned up that's *wrong with* the code — gathered from steps 1·3·4 and `ref-docs.md`'s doc↔code check — becomes one issue each, one family to an issue: `node .grovespec/bin/grovespec.mjs issue add --type bug|improvement --severity low|medium|high|critical --source "survey — <where>" --nodes TASK-… <title>` (the severity by FORMATS.md "Issues" — it decides whether the issue can open a milestone), the description on stdin (`FORMATS.md` "Issues"). A bug is `bug`; a duplication, a doc↔code mismatch (say which side is wrong) and structural debt (name the split·merge·move) are `improvement`.
+The tree stays all-`built` (reality); the issues hold the work to make it *right*.
 
 ## When done
-Return to `grovespec-init`'s last step — the **survey fidelity gate**: `grovespec-verify` on the tree (`tree_evidence_mode: fidelity` written in the initial record before round 1; F1–F4, criteria = the code) → fix → the human approves the *vetted* survey (`grovespec approve tree --human`). Show the brief·tree **+ the survey's issues** in that closing message; the runtime blocks node work until the gate opens.
+Return to `grovespec-init` — commit, then the **survey fidelity gate** (`grovespec-init` §Fidelity gate: F1–F4, criteria = the code: one cold wave, the map corrected, defects filed as issues) → the person's sample check approves the *vetted* survey (`grovespec approve tree --human`). Show the brief·tree **+ the survey's issues** in that closing message; the runtime holds every package until the gate opens.

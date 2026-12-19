@@ -1,5 +1,5 @@
 # Structure profile — web service
-<!-- Copied into conventions.md `### Structure` (in config.language) with the tree for this project's stack only. A difference the person asks for goes under "Deviations". Roots follow config paths (src · tests · docs). -->
+<!-- Copied into conventions.md `### Structure` (in config.language) with the tree for this project's stack only — kept a pattern with its example names, never one entry per feature. A difference the person asks for goes under "Deviations". Roots follow config paths (src · tests · docs). -->
 
 - **Code by feature.** One module per feature under the source root (`orders/`, `accounts/`), holding its routes or handlers, its logic and its data access. Never one folder per technical layer across features.
 - **Splitting.** A feature splits when it holds two things a person would name separately, or another feature needs only part of it.

@@ -4,19 +4,18 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { cfgValue, findWaves, itemStuck, sectionsOf, badTreeLines, treeStrictProblems, pipes, langValue, topValue, listItemCount, listItems, itemValue, splitLines, flowListKeys, strictYamlProblems, MUST_FIX_CATEGORIES, RECORD_CATEGORIES, LEGACY_GRADE_FIELDS, completionProblems, frontmatterBoundaryProblem, readabilityFindings, changeLogReadability, nodeSize } from './core.mjs'
-import { Project, treeGateMsg, scriptDir, FORMAT, bundleIgnoreState, BUNDLE_IGNORE, BUNDLE_IGNORE_TEMPLATE } from './project.mjs'
-import { taskEvidenceDigest, specDigest, treeDigest } from './cmd-pin.mjs'
+import { Project, treeGateMsg, treeSkill, scriptDir, FORMAT, bundleIgnoreState, BUNDLE_IGNORE, BUNDLE_IGNORE_TEMPLATE } from './project.mjs'
+import { treeDigest } from './cmd-pin.mjs'
 import { lastTest } from './cmd-approve.mjs'
-import { git, repoState, ignoredState, ignoredUnder, shallowState, showPrefix, ancestorState, canonicalOidState, dirtyResultSubject, resultSealBreach, log, touched, trackedPaths, allSubjects, allTouchedPaths, gitFailure } from './git.mjs'
-import { SourceEvidenceError, assertFindRound, changeLogBlocks, parseSourcePacket, skippedIndexRows, sourceScopeDigest, taskRefAssignment, validateCompletedPacket, validateTaskRefsSyntax } from './source-evidence.mjs'
+import { git, repoState, ignoredState, ignoredUnder, shallowState, showPrefix, ancestorState, canonicalOidState, dirtyResultSubject, resultSealBreach, idLog, touched, trackedPaths, nestedProjects, allSubjects, allTouchedPaths, gitFailure } from './git.mjs'
+import { SourceEvidenceError, changeLogBlocks, skippedIndexRows, sourceScopeDigest, validateTaskRefsSyntax } from './refs.mjs'
 import { TreeEvidenceError, TREE_EVIDENCE_MODES, treeEvidenceDigest } from './tree-evidence.mjs'
-import { readWaits, waitState, waitsPath } from './cmd-wait.mjs'
 import { hooksState, HOOK_MARK } from './cmd-hooks.mjs'
-import { readCands, candsPath, recheckState } from './cmd-recheck.mjs'
 import { retroOwed } from './cmd-retro.mjs'
-import { planSaw, hotfixState } from './cmd-fresh.mjs'
-import { packageState } from './packages.mjs'
+import { hotfixState, driftNodes, freshSignals } from './cmd-fresh.mjs'
+import { packageState, LIVE } from './packages.mjs'
 import { packageModels, packageEntries } from './cmd-package.mjs'
+import { packageQueue, parkedWork } from './cmd-next.mjs'
 import { stepMark } from './cmd-claim.mjs'
 import { sharedContext, readState, writeState, withSharedLock, STATE_REMEDY } from './shared.mjs'
 
@@ -68,9 +67,7 @@ export function cmdValidate (P) {
   const untrackedGates = []          // a notice, printed at the end — never a problem
   const readNotices = []             // readability of sealed (approved+) or done nodes — same
   const yamlNotices = []             // gate-record spots strict YAML can't read (or grovespec can't see) — same
-  const markerNotices = []           // sideways deferral markers on sealed (approved+) nodes — same
   const ignoredOwn = []              // GroveSpec files git ignores — same
-  const refNotices = []              // a sketch/draft node its next spec gate will refuse — same
   const streakNotices = []           // a running cycle with a lower find_streak than config — same
   const sizeNotices = []             // a node grown past the split limit (node.*.max) — same
   const unmovedLogs = []             // Tasks whose Change Log has not moved to its own file — ONE notice line
@@ -129,7 +126,11 @@ export function cmdValidate (P) {
     let v = P.fm(f, 'role')
     if (v !== '' && !schList('task.fm.enum.role').includes(v)) prob(`${f}  role '${v}' invalid → use ${P.sch('task.fm.enum.role')}`)
     v = P.fm(f, 'status')
-    if (v !== '' && !schList('task.fm.enum.status').includes(v)) prob(`${f}  status '${v}' invalid → use ${P.sch('task.fm.enum.status')}`)
+    if (v !== '' && !schList('task.fm.enum.status').includes(v)) {
+      // A v0.31.x node status: the project predates packages — one migration moves it, by hand never.
+      const old = ['sketch', 'draft', 'approved', 'implemented', 'reviewed', 'fixed', 'done'].includes(v)
+      prob(`${f}  status '${v}' invalid → use ${P.sch('task.fm.enum.status')}${old ? ' (a v0.31.x status — run grovespec migrate packages, between steps)' : ''}`)
+    }
     v = P.fm(f, 'tdd')
     if (v === 'true') { /* ok */ } else if (v === 'false') {
       if (P.fm(f, 'tdd_skip_reason') === '') prob(`${f}  tdd:false requires tdd_skip_reason`)
@@ -157,14 +158,11 @@ export function cmdValidate (P) {
       })
       if (found.length) {
         const line = `${f}  hard to read rendered: ${found.join(' · ')}`
-        // Same commitment line as the deferral markers below: readability BLOCKS only
-        // where the text is free to edit — sketch/draft. From `approved` on the spec
-        // span is sealed (spec_digest): demanding the tidy would demand breaking a
-        // seal validate itself defends, so it reports as a notice until the node next
-        // opens at draft (measured on the first external-review revise: four approved
-        // propagation reopens were blocked by long lines their seals forbade fixing).
+        // Readability BLOCKS only where the text is being written — a planned node, or one
+        // an open package is changing; a built node's text reports as a notice until a
+        // package changes it next.
         const st = P.fm(f, 'status')
-        if (st === 'sketch' || st === 'draft') prob(line)
+        if (st === 'planned' || st === 'in-progress') prob(line)
         else readNotices.push(line)
       }
     }
@@ -190,7 +188,7 @@ export function cmdValidate (P) {
         if (found.length) {
           const line = `${logFile}  hard to read rendered: ${found.join(' · ')}`
           const st = P.fm(f, 'status')
-          if (st === 'sketch' || st === 'draft') prob(line)
+          if (st === 'planned' || st === 'in-progress') prob(line)
           else readNotices.push(line)
         }
       }
@@ -220,24 +218,6 @@ export function cmdValidate (P) {
       if (b === tid) prob(`${f}  blocked_by includes itself (${b})`)
       if (P.read(P.taskPath(b)) === null) prob(`${f}  blocked_by '${b}' has no task file`)
     }
-    // A deferral marker may only point DOWN — this node's own child (grow re-enters it)
-    // or its own implement. One naming a non-child node is a sideways IOU nobody ever
-    // re-reads (the launcher incident). It BLOCKS only where the text
-    // is free to edit — sketch/draft, pre-commitment: declare a wait instead. From
-    // `approved` on, the spec is sealed (spec_digest): demanding the edit would demand
-    // breaking a seal validate itself defends, so a sealed node reports as a notice
-    // until the node next opens at draft (measured on the first live sync: two
-    // approved specs mid-milestone would have needed a reopen just to reword a note).
-    for (const m of taskText.matchAll(/\[[ \t]*→[ \t]*child\/deferred[ \t]*:([^\]]*)\]/g)) {
-      for (const idm of m[1].matchAll(/TASK-[0-9]+/g)) {
-        const named = idm[0]
-        if (named === tid || P.childrenOf(tid).includes(named)) continue
-        const line = `${f}  deferral marker names ${named}, which is not a child of ${tid} — a sideways obligation is a wait (grovespec wait ${tid} ${named} <need…>), never a deferral`
-        const st = P.fm(f, 'status')
-        if (st === 'sketch' || st === 'draft') prob(line)
-        else markerNotices.push(line)
-      }
-    }
   }
   // A Change Log file whose node is gone is the history of nothing — told, never blocking.
   const orphanLogs = P.changelogFiles().filter(f => P.read(P.taskPath(P.tidOf(f))) === null)
@@ -255,47 +235,15 @@ export function cmdValidate (P) {
     if (!ids.includes(P.tidOf(f))) prob(`${f}  not in tree.md (orphan task)`)
   }
 
-  // --- impossible states ---
-  // A done node above an OPEN dependency used to be a problem unconditionally, and
-  // satisfying it meant reopening the whole closure — the launcher measured 48
-  // commits for a two-item revise, eleven nodes closing with "unaffected" (v0.17.0).
-  // The lanes split it: a candidate entry EXPLAINS the
-  // state (the node keeps done until the recheck step judges reach), an AC/doc-lane
-  // reopen owes its dependents nothing, and only a `sketch` dependency below a done
-  // node remains impossible (done was reached before the dependency was even
-  // specified). An open dependency with no entry stays visible as a notice — the
-  // contract lane should have declared candidates, and silence here is how a wrong
-  // "unaffected" would hide.
-  const cl = readCands(P)
-  if (cl.broken !== null) prob(cl.broken)
-  const explained = (node, from) => cl.broken === null && cl.entries.some(e => e.node === node && e.from === from)
-  const candNotices = []
+  // --- the record status against the packages (runtime-written, so a mismatch is a hand edit) ---
+  // in-progress = a member of an open package, and every member of one is in-progress.
+  const pst = packageState(P)
+  for (const m of pst.problems) prob(m)
   for (const t of ids) {
-    if (P.statusOf(t) !== 'done') continue
-    const above = []
-    const p = P.parentOf(t)
-    if (p !== '') above.push(['parent', p])
-    for (const b of P.blockedIdsOf(P.taskPath(t))) above.push(['blocked_by', b])
-    for (const [kind, b] of above) {
-      const st = P.statusOf(b)
-      if (st === 'done') continue
-      if (st === 'sketch') { prob(`${t} is done but ${kind} ${b} is sketch — done cannot predate its dependency's specification`); continue }
-      if (explained(t, b)) continue
-      candNotices.push(`${t} is done while ${kind} ${b} is ${st || 'missing'} and no candidate entry explains it — a contract-changing reopen declares its dependents (grovespec recheck declare ${b} ${t} <need>); an AC/doc-lane reopen owes nothing here`)
-    }
-  }
-  if (cl.broken === null) {
-    for (const e of cl.entries) {
-      if (e.closed !== '') continue // settled entries naming gone nodes are history
-      if (P.read(P.taskPath(e.node)) === null) prob(`${candsPath(P)}  open candidate names ${e.node}, which has no task file — settle or repair the entry`)
-      else if (P.read(P.taskPath(e.from)) === null) prob(`${candsPath(P)}  open candidate of ${e.from}, which has no task file — settle or repair the entry`)
-      // Advise only a command that can run: a verdict needs the origin's change to have
-      // landed (recheck refuses a waiting origin), so an entry whose node reopened on its
-      // own before its origin came back has nothing to do yet.
-      else if (P.statusOf(e.node) !== 'done') candNotices.push(P.statusOf(e.from) === 'done'
-        ? `${e.node} is ${P.statusOf(e.node)} but still holds an open candidate entry from ${e.from} — settle it (grovespec recheck open|close ${e.node} ${e.from} <verdict>), the ledger must not trail the state`
-        : `${e.node} is ${P.statusOf(e.node)} and holds a candidate entry from ${e.from}, whose change has not landed (${e.from} is ${P.statusOf(e.from) || 'missing'}) — nothing to do now; the recheck step settles it once ${e.from} is done`)
-    }
+    const st = P.statusOf(t)
+    const holder = pst.openOf(t)
+    if (st === 'in-progress' && holder === null) prob(`${t} is in-progress but no open package holds it — the runtime writes this status (grovespec package start); set it back to planned or built`)
+    if (holder !== null && st !== 'in-progress') prob(`${t} is ${st || 'unset'} but ${holder.id} (${holder.status}) holds it — a member of an open package is in-progress`)
   }
 
   // --- blocked_by never names the node's own descendant ---
@@ -368,14 +316,24 @@ export function cmdValidate (P) {
   for (const rf of P.reviewFiles()) {
     const text = P.read(rf) ?? ''
     const base = rf.slice(rf.lastIndexOf('/') + 1)
-    const m = base.match(/^(TASK-[0-9]+)\.(verify|review)\.yaml$/)
+    // Node gate records (TASK-N.verify|review.yaml) are history since the package gate —
+    // kept, never read as current evidence (redesign phase 2).
+    if (/^TASK-[0-9]+\.(verify|review)\.yaml$/.test(base) || /^TASK-[0-9]+\./.test(base)) continue
+    const m = base.match(/^(WP-[0-9]+)\.review\.yaml$/)
     let expTarget = null; let expType = null
     if (base === 'tree.verify.yaml') { expTarget = rel(P.treePath); expType = 'tree' }
     else if (m) {
-      expTarget = `${rel(P.tasksDir)}/${m[1]}.md`
-      expType = m[2] === 'verify' ? 'spec' : 'result'
-      if (P.read(P.taskPath(m[1])) === null) prob(`${rf}  no task file for ${m[1]} — an orphan record is evidence for nothing`)
-    } else prob(`${rf}  unrecognized name — use TASK-N.verify.yaml · TASK-N.review.yaml · tree.verify.yaml`)
+      expTarget = m[1]
+      expType = 'result'
+      const pkg = pst.byId(m[1])
+      if (pkg === null) prob(`${rf}  no package file for ${m[1]} — an orphan record is evidence for nothing`)
+      else {
+        const got = topValue(text, 'nodes').replace(/^\[|\]$/g, '').split(',').map(x => x.trim()).filter(Boolean)
+        if (got.join(' ') !== pkg.nodes.join(' ')) prob(`${rf}  nodes [${got.join(', ')}] ≠ ${m[1]}'s nodes [${pkg.nodes.join(', ')}] — the record reviews what the package builds`)
+        if (topValue(text, 'approved_by') !== '' && topValue(text, 'approved_by') !== 'pending' && pkg.status !== 'closed') prob(`${rf}  approved (${topValue(text, 'approved_by')}) while ${m[1]} is ${pkg.status} — finish it: grovespec approve ${m[1]} closes the package`)
+      }
+      if (listItemCount(text, 'followups') > 0) prob(`${rf}  followups in a package record — what a review records outside the must-fix list is an issue (grovespec issue add)`)
+    } else prob(`${rf}  unrecognized name — use WP-N.review.yaml · tree.verify.yaml`)
     for (const k of schList('review.fm.required')) {
       if (topValue(text, k) === '') prob(`${rf}  field '${k}' missing`)
     }
@@ -439,39 +397,6 @@ export function cmdValidate (P) {
     }
     v = topValue(text, 'approved_by')
     if (v !== '' && !schList('review.enum.approved_by').includes(v)) prob(`${rf}  approved_by '${v}' invalid → use ${P.sch('review.enum.approved_by')}`)
-
-    // A source-evidence seal is optional only as a PAIR for legacy compatibility.
-    // Once present, validate continuously re-opens the exact find round pin named and
-    // proves that packet against today's Task, ref bytes and ref/index.md roster.
-    const sourceSeal = topValue(text, 'source_evidence_digest')
-    const sourceRound = topValue(text, 'source_evidence_round')
-    const hasSourceSeal = hasTop(text, 'source_evidence_digest')
-    const hasSourceRound = hasTop(text, 'source_evidence_round')
-    if (hasSourceSeal || hasSourceRound) {
-      if (!hasSourceSeal || !hasSourceRound || sourceSeal === '' || sourceRound === '') {
-        prob(`${rf}  source evidence seal is partial — source_evidence_digest and source_evidence_round must appear together with non-empty values`)
-      } else if (expType !== 'spec' || !m) {
-        prob(`${rf}  source evidence fields belong only to TASK-N.verify.yaml spec records`)
-      } else if (!/^[0-9a-f]{64}$/.test(sourceSeal)) {
-        prob(`${rf}  source_evidence_digest '${sourceSeal}' is not a canonical sha256`)
-      } else if (!/^[1-9][0-9]*$/.test(sourceRound) || !Number.isSafeInteger(Number(sourceRound))) {
-        prob(`${rf}  source_evidence_round '${sourceRound}' is not a positive safe integer`)
-      } else {
-        try {
-          const n = Number(sourceRound)
-          assertFindRound(m[1], text, n)
-          const briefPath = P.verifyRoundBriefPath(m[1], n)
-          const brief = P.read(briefPath)
-          if (brief === null) throw new SourceEvidenceError(`${briefPath} missing`)
-          const packet = parseSourcePacket(brief, briefPath)
-          const current = validateCompletedPacket(P, m[1], packet, text)
-          if (current !== sourceSeal) prob(`${rf}  completed source-evidence packet changed after pin — digest mismatch; re-run the spec gate`)
-        } catch (e) {
-          if (!(e instanceof SourceEvidenceError)) throw e
-          prob(`${rf}  source evidence no longer validates: ${e.message}`)
-        }
-      }
-    }
 
     const scopeSeal = topValue(text, 'source_scope_digest')
     if (hasTop(text, 'source_scope_digest')) {
@@ -542,27 +467,6 @@ export function cmdValidate (P) {
       }
     }
 
-    const taskSeal = topValue(text, 'task_evidence_digest')
-    const hasTaskSeal = hasTop(text, 'task_evidence_digest')
-    if (hasTaskSeal) {
-      if (expType !== 'spec' && expType !== 'result') {
-        prob(`${rf}  task_evidence_digest belongs only to TASK-N.verify.yaml or TASK-N.review.yaml`)
-      } else if (!/^[0-9a-f]{64}$/.test(taskSeal)) {
-        prob(`${rf}  task_evidence_digest '${taskSeal}' is not a canonical sha256`)
-      } else if (!hasTop(text, 'spec_digest') || (expType === 'result' && !hasTop(text, 'reviewed_commit'))) {
-        prob(`${rf}  task_evidence_digest is part of a complete Task seal — its spec_digest${expType === 'result' ? ' and reviewed_commit' : ''} must be present too`)
-      // This is a TOCTOU seal for the decision window, not a permanent metadata
-      // freeze. After a spec decision, implement may confirm a different role. After
-      // a result decision, a later tree-only merge may legitimately rewrite another
-      // done node's blocked_by without re-reviewing its unchanged product bytes.
-      } else if (m && topValue(text, 'approved_by') === 'pending') {
-        const taskText = P.read(P.taskPath(m[1]))
-        if (taskText !== null && taskEvidenceDigest(taskText) !== taskSeal) {
-          prob(`${rf}  Task evidence changed after pin — task_evidence_digest mismatch; re-run the ${expType} gate`)
-        }
-      }
-    }
-
     // --- the category lanes, enforced ---
     // Every confirmed finding states its category, and the lane follows it mechanically:
     // a must-fix category blocks (open_issues), a record category never does (followups).
@@ -596,7 +500,7 @@ export function cmdValidate (P) {
         if (kind === 'concern' && key === 'open_issues') {
           prob(`${at}  kind 'concern' cannot block a gate → move it to followups`)
         } else if (kind === 'contract-gap' && key === 'open_issues' && targetType === 'result') {
-          prob(`${at}  result reviews may block only on kind 'defect' → move this spec/contract issue to followups (or reopen via revise/verify)`)
+          prob(`${at}  result reviews may block only on kind 'defect' → a spec/contract issue is an issue (grovespec issue add), or this package's own spec change`)
         } else if (kind === 'defect' && key === 'followups' && !RECORD_CATEGORIES.includes(cat)) {
           // kind owns the LOCATION of the flaw; category decides the HANDLING. A defect
           // in a record category (a real but harmless slip in current code — a label
@@ -631,7 +535,6 @@ export function cmdValidate (P) {
       })
     }
     validateFindingList('open_issues')
-    validateFindingList('followups')
 
     // --- the 0.13 close conditions, as invariants (shared with approve — core.mjs) ---
     for (const m of completionProblems(text)) prob(`${rf}  ${m}`)
@@ -736,30 +639,12 @@ export function cmdValidate (P) {
     })
   }
 
-  // --- status ↔ evidence: an advanced status must show the gate that let it advance ---
-  // (origin: mapped nodes with no review files are exempt — brownfield init maps existing
-  //  code straight to done; the rules apply from the first gate a reopened node enters.
-  //  approved_by: pending on an advanced node = an interrupted approve or a hand flip —
-  //  named here so it can't linger; legacy records (no field) keep their old meaning.)
-  for (const t of ids) {
-    const rank = P.rankOf(t)
-    if (rank < 2 || P.mappedExempt(t)) continue
-    const vp = P.verifyYamlPath(t)
-    const vst = P.reviewStatus(vp)
-    if (vst !== 'passed') prob(`${t} is ${P.statusOf(t)} but its spec verify is not passed (${vp}${vst === '' ? ' missing' : `: ${vst}`})`)
-    else if (P.approvedBy(vp) === 'pending') prob(`${t} is ${P.statusOf(t)} but its spec approval is still pending — finish it (grovespec approve ${t} [--human]) or re-run the gate`)
-    if (rank === 6) {
-      const rp = P.reviewYamlPath(t)
-      const rst = P.reviewStatus(rp)
-      if (rst !== 'passed') prob(`${t} is done but its code review is not passed (${rp}${rst === '' ? ' missing' : `: ${rst}`})`)
-      else if (P.approvedBy(rp) === 'pending') prob(`${t} is done but its result approval is still pending — finish it (grovespec approve ${t} [--human]) or re-run the gate`)
-      else if (P.approvedBy(rp) === 'machine') {
-        const lt = lastTest(P.read(rp) ?? '')
-        if (lt === null || lt.exit !== '0' || !lt.commit) {
-          prob(`${t} was machine-approved done without bound green test evidence (last_test exit 0 + commit) — a machine may only take a gate on machine evidence`)
-        }
-      }
-    }
+  // --- a machine-taken package result carries its bound green run ---
+  for (const pk of pst.packages.filter(x => x.status === 'closed')) {
+    const rp = P.reviewYamlPath(pk.id)
+    if (P.approvedBy(rp) !== 'machine') continue
+    const lt = lastTest(P.read(rp) ?? '')
+    if (lt === null || lt.exit !== '0' || !lt.commit) prob(`${pk.id} was machine-approved without bound green test evidence (last_test exit 0 + commit) — a machine may only take a gate on machine evidence`)
   }
   {
     const tab = P.approvedBy(P.treeYamlPath())
@@ -813,11 +698,7 @@ export function cmdValidate (P) {
         if (P.reviewStatus(p) !== 'passed') return           // no verdict yet — nothing to preserve
         if (!tracked.has(`${gpfx}${p.slice(P.root.length + 1)}`)) untrackedGates.push(`${rel(p)} (${whose})`)
       }
-      for (const t of ids) {
-        if (P.mappedExempt(t)) continue
-        claim(P.verifyYamlPath(t), `${t} spec`)
-        claim(P.reviewYamlPath(t), `${t} result`)
-      }
+      for (const pk of pst.packages) claim(P.reviewYamlPath(pk.id), `${pk.id} result`)
       claim(P.treeYamlPath(), 'tree')
     }
   }
@@ -834,7 +715,7 @@ export function cmdValidate (P) {
   // is visibly not ignored — the whole-project case and an unanswering git are named above.
   if (repo && ignoredState(P.root) === 'no') {
     const relp = p => p.startsWith(`${P.root}/`) ? p.slice(P.root.length + 1).replace(/\/+$/, '') : null
-    const own = ['.grovespec', ...[P.tasksDir, P.treePath, P.briefPath, P.convPath, P.refDir, P.issuesDir, P.findingsPath, P.restructuringPath, P.requestsPath, P.reviewDir]
+    const own = ['.grovespec', ...[P.tasksDir, P.treePath, P.briefPath, P.convPath, P.refDir, P.issuesDir, P.packagesDir, P.findingsPath, P.restructuringPath, P.requestsPath, P.reviewDir]
       .map(relp).filter(p => p !== null && p !== '')]
     for (const tree of ['.claude', '.agents']) if (existsSync(`${P.root}/${tree}/skills`)) own.push(`${tree}/skills/grovespec-*`)
     const ig = ignoredUnder(P.root, [...new Set(own)])
@@ -842,23 +723,6 @@ export function cmdValidate (P) {
     else ignoredOwn.push(...ig.filter(f => f !== '.grovespec/run.lock' && !/\.tmp-[0-9]+$/.test(f)))
   }
 
-  // --- the next spec gate's own refusal, said before it runs ---
-  // A tree gate sealed with source_scope_digest re-proves every Task's ref assignment
-  // above (a refusal there is a problem). Without that seal nothing reads the
-  // assignments until `grovespec source` runs inside the next spec verify — a project
-  // migrated an older install, validate passed, and that verify then refused for a
-  // missing `refs` (40 nodes assigned by hand). Each sketch/draft node is asked now, the
-  // same way.
-  if (!hasTop(P.read(P.treeYamlPath()) ?? '', 'source_scope_digest')) {
-    for (const t of new Set(ids)) {
-      const st = P.statusOf(t)
-      if (st !== 'sketch' && st !== 'draft') continue
-      try { taskRefAssignment(P, t, { requireCurrent: true }) } catch (e) {
-        if (!(e instanceof SourceEvidenceError)) throw e
-        refNotices.push(`${t} (${st}): ${e.message.replace(`${t}: `, '')}`)
-      }
-    }
-  }
   // Catalog rows whose Location reads as prose are skipped by every reader, so no Task can
   // cite them — and nothing said so: one project's whole regulation was indexed that way
   // ("Part 2 Article 8 (L636~L758)") while validate stayed green (v0.23.0).
@@ -868,51 +732,25 @@ export function cmdValidate (P) {
     skippedRows = { broken: e.message }
   }
 
-  for (const t of ids) {
-    const tt = P.read(P.taskPath(t))
-    if (tt === null) continue
-    const cur = specDigest(tt)
-    const vd = topValue(P.read(P.verifyYamlPath(t)) ?? '', 'spec_digest')
-    const rd = topValue(P.read(P.reviewYamlPath(t)) ?? '', 'spec_digest')
-    if (cur !== null) {
-      if (vd !== '' && vd !== cur) prob(`${t} spec changed after its verify pin — digest mismatch (reopen via grovespec-revise, re-verify)`)
-      else if (rd !== '' && rd !== cur) prob(`${t} spec changed after its review pin — digest mismatch (reopen via grovespec-revise)`)
-    }
-    const rc = topValue(P.read(P.reviewYamlPath(t)) ?? '', 'reviewed_commit')
-    if (rc !== '' && repo) {
-      // A seal names immutable bytes ('HEAD'/branch/short-sha resolve today and move
-      // tomorrow — a HEAD seal hid the whole live cycle behind an empty window), and
-      // must be an ancestor of THIS history (a sibling-branch commit exists while
-      // bounding nothing here). Canonical first, then ancestry; three answers each.
-      let currentAncestor = false
-      const oid = canonicalOidState(P.root, rc)
-      if (oid === 'broken') prob(`${t} reviewed_commit ${rc.slice(0, 7)} cannot be resolved (unknown commit, or git failed) — an unread check is not a passed one`)
-      else if (oid === 'no') prob(`${t} reviewed_commit '${rc}' is not a canonical full commit id — a seal names immutable bytes, never a moving name (re-run the gate so pin seals a real commit)`)
-      else {
-        const anc = ancestorState(P.root, rc)
-        if (anc === 'broken') prob(`${t} reviewed_commit ${rc.slice(0, 7)} cannot be checked (git merge-base failed) — an unread check is not a passed one`)
-        else if (anc === 'no') prob(`${t} reviewed_commit ${rc.slice(0, 7)} is not an ancestor of HEAD — a seal from another line of history binds nothing here (re-run the gate)`)
-        else currentAncestor = true
-      }
-
-      // A pending result is a short hand-off window between cold review and the
-      // decision.  Hold the whole project still there (except this gate's Task and
-      // review evidence), because the reviewed diff may include package/build inputs
-      // outside src/tests.  After approval the commit remains historical evidence;
-      // later node work must not make every old record a permanent project freeze.
-      // `reopen ... approved` deliberately keeps the prior reviewed_commit as the
-      // next cycle's diff base while resetting the record to in-progress.  That is
-      // not a pending decision seal: only the terminal pass + pin supplies the two
-      // digests that make this wider input binding current again.
-      if (P.reviewStatus(P.reviewYamlPath(t)) === 'passed' &&
-          P.approvedBy(P.reviewYamlPath(t)) === 'pending' &&
-          P.resultSealReady(t) && currentAncestor) {
-        const breach = resultSealBreach(P, t, rc)
-        if (breach !== null) prob(`${t} pending result seal no longer covers the reviewed project input — ${breach}`)
-        const dirty = dirtyResultSubject(P, t)
-        if (dirty === null) prob(`${t} pending result working-tree state is unreadable — an unread check is not a passed one`)
-        else if (dirty.length) prob(`${t} pending result has uncommitted project changes outside its Task/review evidence — re-run the result gate`)
-      }
+  // A pending result is a short hand-off window between the cold review and the decision.
+  // Hold the whole project still there (except the package's gate state): the reviewed diff
+  // may include package/build inputs outside src/tests. After approval the commit is history.
+  for (const pk of pst.packages) {
+    const rp = P.reviewYamlPath(pk.id)
+    const rc = topValue(P.read(rp) ?? '', 'reviewed_commit')
+    if (rc === '' || !repo) continue
+    const oid = canonicalOidState(P.root, rc)
+    if (oid === 'broken') { prob(`${pk.id} reviewed_commit ${rc.slice(0, 7)} cannot be resolved (unknown commit, or git failed) — an unread check is not a passed one`); continue }
+    if (oid === 'no') { prob(`${pk.id} reviewed_commit '${rc}' is not a canonical full commit id — a seal names immutable bytes, never a moving name (re-run the gate so pin seals a real commit)`); continue }
+    const anc = ancestorState(P.root, rc)
+    if (anc === 'broken') { prob(`${pk.id} reviewed_commit ${rc.slice(0, 7)} cannot be checked (git merge-base failed) — an unread check is not a passed one`); continue }
+    if (anc === 'no') { prob(`${pk.id} reviewed_commit ${rc.slice(0, 7)} is not an ancestor of HEAD — a seal from another line of history binds nothing here (re-run the gate)`); continue }
+    if (P.reviewStatus(rp) === 'passed' && P.approvedBy(rp) === 'pending' && pk.live) {
+      const breach = resultSealBreach(P, pk.id, rc)
+      if (breach !== null) prob(`${pk.id} pending result seal no longer covers the reviewed project input — ${breach}`)
+      const dirty = dirtyResultSubject(P, pk.id)
+      if (dirty === null) prob(`${pk.id} pending result working-tree state is unreadable — an unread check is not a passed one`)
+      else if (dirty.length) prob(`${pk.id} pending result has uncommitted project changes outside its gate state — re-run the result gate`)
     }
   }
 
@@ -932,9 +770,11 @@ export function cmdValidate (P) {
     if (relProj !== null && pfx === null) {
       prob('git rev-parse --show-prefix failed — tdd evidence is unread; an unread check is not a passed one')
     }
-    const history = (relTests !== null && sState === 'full') ? log(P.root) : null
+    // THIS project's `TASK-N:` commits (git.mjs idLog): a sibling project's same-numbered node
+    // was counted as this node's tdd evidence (external re-review 2026-12-15, F5 class).
+    const history = (relTests !== null && sState === 'full') ? idLog(P) : null
     if (relTests !== null && sState === 'full' && history === null) {
-      prob('git log failed — tdd evidence is unread for every done node; an unread check is not a passed one')
+      prob('git log failed — tdd evidence is unread for every built node; an unread check is not a passed one')
     } else if (history !== null) {
       const byTask = new Map()
       for (const c of history) {
@@ -942,7 +782,7 @@ export function cmdValidate (P) {
         if (m) { if (!byTask.has(m[1])) byTask.set(m[1], []); byTask.get(m[1]).push(c.h) }
       }
       for (const t of ids) {
-        if (P.statusOf(t) !== 'done' || P.fmOf(t, 'tdd') !== 'true') continue
+        if (P.statusOf(t) !== 'built' || P.fmOf(t, 'tdd') !== 'true') continue
         const hs = byTask.get(t)
         if (!hs) continue                                  // no commits at all (mapped / pre-runtime)
         const files = new Set()
@@ -978,50 +818,24 @@ export function cmdValidate (P) {
     if (want !== sectionsOf(convText).join('\n')) prob(`${P.convPath}  sections → need: ${P.sch('conventions.sections')}`)
   }
 
-  // --- the sideways-dependency ledger (waits.yaml) ---
-  const waitNotices = []
-  {
-    const wsv = readWaits(P)
-    for (const m of wsv.problems) prob(m)
-    if (wsv.problems.length === 0 && wsv.present) {
-      const liveW = wsv.entries.filter(e => e.resolved === '')
-      const seen = new Set()
-      for (const e of liveW) {
-        // done + live wait is the exact state this ledger exists to make impossible:
-        // "finished" over an open obligation is the unearned 100%.
-        if (P.statusOf(e.from) === 'done') prob(`${e.from} is done but still waits on ${e.to} (declared ${e.declared}) — a node cannot finish holding a live wait: resume and resolve it, or the done is unearned (reopen)`)
-        const k = `${e.from} → ${e.to}`
-        if (seen.has(k)) prob(`${waitsPath(P)}  two live waits ${k} — one live wait per pair, or which need is open goes ambiguous (resolve one)`)
-        seen.add(k)
-        if (P.statusOf(e.to) === 'done' && P.statusOf(e.from) !== 'done') {
-          waitNotices.push(`${e.from} → ${e.to}  declared ${e.declared} — ${e.need}`)
-        }
-      }
-    }
-  }
-
-  // --- the work-package ledger (packages.yaml, v0.30.0) ---
+  // --- the packages' models (config `packages:`) ---
   const packageNotices = []
   {
-    const pst = packageState(P)
-    for (const m of pst.problems) prob(m)
     const models = packageModels(P)
     for (const { key, value } of packageEntries(P.configText)) {
       if (value === null || !/^[0-9]+$/.test(value)) packageNotices.push(`config packages: '${key}' is not \`<model>: <whole number of AC items>\` — that model is ignored until it is`)
     }
-    if (pst.problems.length === 0) {
-      for (const p of pst.packages.filter(x => x.open && !models.has(x.model))) packageNotices.push(`${p.id} names the model '${p.model}', which config packages: does not list — next still names it`)
-    }
+    if (models.size) for (const pk of pst.packages.filter(x => LIVE.includes(x.status) || x.status === 'planned')) if (!models.has(pk.model)) packageNotices.push(`${pk.id} names the model '${pk.model}', which config packages: does not list — next still names it`)
   }
 
   // What this run actually looked at — so "I did not look" (a wrong path, an empty
   // tasks dir) can never read as "I looked and found nothing".
-  say(`examined: tasks ${P.taskFiles().length} · tree nodes ${ids.length} · review files ${P.reviewFiles().length}`)
+  say(`examined: tasks ${P.taskFiles().length} · tree nodes ${ids.length} · packages ${pst.packages.length} · review files ${P.reviewFiles().length}`)
   // A notice, not a problem: an auto-taken gate is a legitimate state, but it is never
   // allowed to look like a human-taken one — so every run says how many are outstanding.
-  const unratified = ids.filter(t => P.unratified(t).length)
+  const unratified = pst.packages.filter(pk => P.unratified(pk.id)).map(pk => pk.id)
   if (unratified.length) {
-    say(`notice: ${unratified.length} node(s) taken by the machine on the cold verdict, not yet ratified — ${unratified.join(', ')} (grovespec ratify <id>…)`)
+    say(`notice: ${unratified.length} package(s) taken by the machine on the cold verdict, not yet ratified — ${unratified.join(', ')} (grovespec ratify <id>…)`)
   }
   if (untrackedGates.length) {
     say(`notice: ${untrackedGates.length} passed gate record(s) not tracked by git — the verdict stands, but what it passed on is one clean-up away from gone: ${untrackedGates.join(', ')} (git add them with the gate's commit)`)
@@ -1052,10 +866,6 @@ export function cmdValidate (P) {
     const shown = sk.slice(0, 3).map(r => `:${r.n} '${r.location}'`).join(', ')
     say(`notice: ${sk.length} row(s) of ${skippedRows.path.slice(P.root.length + 1)} have a Location that is not a coordinate, so no Task can cite them — write a numbered heading (4, 5.4) or a line range (L636-758) there; the Topic column carries the label: ${shown}${sk.length > 3 ? ` (+${sk.length - 3} more)` : ''}`)
   }
-  if (refNotices.length) {
-    say(`notice: ${refNotices.length} sketch/draft node(s) that the next spec verify will refuse as they stand — it reads each one's ref assignment through grovespec source; settle it before that gate (an older install's layout is the usual cause):`)
-    for (const m of refNotices) say(`  ${m}`)
-  }
   if (readNotices.length) {
     say(`notice: ${readNotices.length} sealed or done node(s) not yet in the reading rules — a person opening these meets a wall of text. Not blocking (the spec is sealed, or its gates are decided); tidy each the next time it opens at draft:`)
     for (const m of readNotices) say(`  ${m}`)
@@ -1074,21 +884,16 @@ export function cmdValidate (P) {
     say(`notice: ${yamlNotices.length} spot(s) in gate records that strict YAML cannot read, or that grovespec's own line readers cannot see — an outside YAML consumer (a dashboard, js-yaml) fails or drops the block, and a broken list shape hides its items from every per-item check here, so a settled finding can re-fire. Each line says its own repair:`)
     for (const m of yamlNotices) say(`  ${m}`)
   }
-  if (waitNotices.length) {
-    say(`notice: ${waitNotices.length} live wait(s) whose target is already done — the value landed; the waiter resumes there (read the entry, use the value, grovespec wait resolve):`)
-    for (const m of waitNotices) say(`  ${m}`)
-  }
   if (packageNotices.length) {
     say(`notice: ${packageNotices.length} work-package line(s) to look at (never blocks):`)
     for (const m of packageNotices) say(`  ${m}`)
   }
-  if (markerNotices.length) {
-    say(`notice: ${markerNotices.length} sideways deferral marker(s) on sealed nodes — the text is bound by a seal, so this does not block; nothing re-reads a sideways note, so convert each (a wait, or a revise) when its node next opens at draft:`)
-    for (const m of markerNotices) say(`  ${m}`)
-  }
-  if (candNotices.length) {
-    say(`notice: ${candNotices.length} candidate-lane state(s) worth a look — never blocking, each line names its repair:`)
-    for (const m of candNotices) say(`  ${m}`)
+  // Parent/child nesting is the one layout this runtime does not support (external re-review 3,
+  // 2026-12-16, F7–F9 — known-issues): siblings in one repository are told apart, a child inside
+  // this project's tree is not. Said on every run, so the layout is never silently in use.
+  const nested = nestedProjects(P)
+  if (nested.length) {
+    say(`notice: ${nested.length} GroveSpec project(s) inside this project's tree — ${nested.join(', ')}. A project nested in another (parent/child) is not supported; side-by-side projects in one repository are. While it stays nested, diff, the result seals and fresh may attribute commits between parent and child to the wrong project — move it beside this one (never blocks)`)
   }
   // Routing-hook tripwire (v0.15.0) — the soft switch (config `hooks:`), the
   // registrations (.claude/settings.json · .codex/hooks.json) and the script must
@@ -1116,61 +921,48 @@ export function cmdValidate (P) {
 // dashboard reads instead of importing this runtime's modules from a bundle pinned at a
 // version path, which every release had to move. Both come from the one per-node
 // classification here, so they cannot disagree.
+// One model for `status`, its --json and `check`: the nodes' record status (+ drift, computed
+// by fresh), the packages and where each stands, and what waits on the person.
 function statusModel (P) {
   const gate = P.treeGatePending()
-  // The sideways-dependency ledger colors the per-node lines: an asleep node is not
-  // runnable and must not read as one. Unreadable ledger = say so and keep going —
-  // status informs, validate owns the verdict.
-  const ws = waitState(P)
-  // The work packages (v0.30.0) — same rule: an unreadable ledger is said, not folded away.
   const pk = packageState(P)
-  const nodes = P.treeIds().map(t => {
-    const st = P.statusOf(t); const ub = P.unblocked(t, b => ws.problems.length === 0 && ws.asleepOn(b) !== null)
-    const asleep = ws.problems.length ? null : ws.asleepOn(t)
-    const waits = P.humanWaits(t)
-    let state; let next = null
-    if (st === 'done') state = 'done'
-    else if (gate) state = 'awaiting-tree-gate'
-    else if (ub !== 'yes') state = 'blocked'
-    else if (asleep !== null) state = 'asleep'
-    else if (waits.some(w => w.kind === 'escalated')) state = 'waiting-on-human'
-    // A sealed clean gate is a step, not a wait (v0.18.0): nothing in it is the
-    // person's to decide, so the next driver turn takes it on the record.
-    else if (waits.length) { state = 'approve'; next = 'approve' } else { state = 'runnable'; next = P.nextAction(t) }
-    return {
-      id: t,
-      name: P.nameOf(t),
-      status: st,
-      role: P.roleOf(t),
-      parent: P.parentOf(t) || null,
-      state,
-      next,
-      blocked: ub === 'yes' ? null : ub.slice(3),
-      asleepOn: asleep === null ? null : { to: asleep.to, declared: asleep.declared, need: asleep.need },
-      escalations: waits.filter(w => w.kind === 'escalated').map(w => w.text),
-      unratified: P.unratified(t),
-      followups: P.followupCounts(t),
-      package: pk.openOf(t)?.id ?? null
-    }
-  })
+  const queue = pk.problems.length ? [] : packageQueue(P, pk)
+  const sig = freshSignals(P)
+  const drift = driftNodes(P, sig)
+  const nodes = P.treeIds().map(t => ({
+    id: t,
+    name: P.nameOf(t),
+    record: P.statusOf(t),
+    drift: drift.nodes.has(t),
+    package: pk.of(t)?.id ?? null
+  }))
   const b = P.backlogCounts()
-  const allDone = !gate && nodes.length > 0 && nodes.every(n => n.status === 'done')
-  // Parked work the newest plan already ruled on, untouched since, is not due again
-  // (v0.25.0 — the same reading `next` takes; cmd-fresh planSaw).
-  const planSawIt = allDone && b.total > 0 ? planSaw(P) : null
+  const decisions = []
+  if (gate) decisions.push({ kind: 'tree', id: 'tree', text: treeGateMsg(P) })
+  for (const q of queue) {
+    if (q.human) decisions.push({ kind: 'escalation', id: q.p.id, text: q.why })
+    else if (!gate && q.step === 'start' && q.why === null) decisions.push({ kind: 'start', id: q.p.id, text: `start ${q.p.id} — ${q.p.title || q.p.nodes.join(' · ')} (scope: ${q.p.nodes.join(' · ')})` })
+  }
+  if (gate && P.reviewStatus(P.treeYamlPath()) === 'escalated') decisions.push({ kind: 'escalation', id: 'tree', text: `tree verify escalated — needs a human ruling (${P.treeYamlPath()})` })
+  const unratified = pk.packages.filter(p => P.unratified(p.id)).map(p => p.id)
+  for (const id of unratified) decisions.push({ kind: 'ratify', id, text: `${id} was approved by the machine on the cold verdict — grovespec ratify ${id} records your own look` })
+  const live = pk.packages.filter(p => p.live)
+  const closed = pk.packages.filter(p => p.status === 'closed').sort((a, c) => (a.closed < c.closed ? -1 : a.closed > c.closed ? 1 : 0))
+  const stage = (live[0] ?? closed.at(-1))?.stage ?? null
+  const allClosed = !gate && nodes.length > 0 && queue.length === 0
+  // planDue is next's own rule at the all-closed terminal: a retro owed goes first, then the
+  // parked work cmd-next counts (planned nodes in no package and fresh signals included).
+  const retro = retroOwed(P)
+  const park = allClosed ? parkedWork(P, pk, false, sig) : null
   return {
-    gate,
-    ws,
-    pk,
+    gate, pk, queue, nodes, drift, decisions, unratified, stage, backlog: b, retro,
     // The step running in this checkout (the step mark — cmd-claim): interjected work waits
     // for it, and only between steps may it land (FORMATS.md "Interjected work").
     step: stepMark(P.root),
-    nodes,
-    treeEscalated: gate && P.reviewStatus(`${P.reviewDir}/tree.verify.yaml`) === 'escalated',
-    backlog: b,
-    planSaw: planSawIt,
-    // Every node done — parked work must not be invisible at the terminal line.
-    planDue: allDone && b.total > 0 && planSawIt === null
+    parked: park === null ? '' : park.parts.join(' · '),
+    planSaw: park === null ? null : park.saw,
+    parkedQuiet: park !== null && park.quiet,
+    planDue: park !== null && retro.broken === null && !retro.owed && park.due
   }
 }
 
@@ -1178,83 +970,53 @@ export function cmdStatus (P, json = false) {
   const m = statusModel(P)
   const hf = hotfixState(P)
   if (json) {
-    const rc = recheckState(P)
-    const retro = retroOwed(P)
+    const retro = m.retro
     say(JSON.stringify({
-      protocol: 'grovespec-status/v1',
-      treeGate: m.gate ? { kind: P.treeGateKind(), awaitingHuman: P.treeAwaitingHuman(), escalated: m.treeEscalated } : null,
+      protocol: 'grovespec-status/v2',
+      stage: m.stage,
+      treeGate: m.gate ? { kind: P.treeGateKind(), awaitingHuman: P.treeAwaitingHuman(), escalated: P.reviewStatus(P.treeYamlPath()) === 'escalated' } : null,
       step: m.step,
-      nodes: m.nodes.map(n => ({ ...n, followups: Object.fromEntries(n.followups.map(f => { const [lane, count] = f.split(' '); return [lane, Number(count)] })) })),
-      next: m.gate ? [] : m.nodes.filter(n => n.next !== null).map(n => n.id),
-      waits: { problems: m.ws.problems, live: m.ws.live.map(e => ({ from: e.from, to: e.to, need: e.need, declared: e.declared })) },
-      recheck: { broken: rc.broken, open: rc.open.map(e => ({ ...e, armed: P.statusOf(e.from) === 'done' })) },
+      nodes: m.nodes,
+      packages: m.pk.packages.map(p => ({ id: p.id, title: p.title, stage: p.stage, status: p.status, model: p.model, nodes: p.nodes, after: p.after, works: p.works.map(w => ({ id: w.id, title: w.title, status: w.status })) })),
+      decisions: m.decisions,
+      problems: m.pk.problems,
+      drift: m.drift.broken,
       retro: { owed: retro.owed, n: retro.n, anchor: retro.anchor, adopted: retro.adopted ?? null, broken: retro.broken },
       hotfixes: { owed: hf.owed.map(c => ({ commit: c.h, subject: c.s })), broken: hf.broken },
-      packages: { problems: m.pk.problems, list: m.pk.packages.map(p => ({ id: p.id, model: p.model, nodes: p.nodes, declared: p.declared, dropped: p.dropped || null, closed: p.closed || null, open: p.open })) },
       backlog: m.backlog,
       planDue: m.planDue
     }, null, 2))
     return 0
   }
   if (m.gate) say(`! ${treeGateMsg(P)}`)
-  for (const msg of m.ws.problems) say(`! ${msg}`)
+  for (const msg of m.pk.problems) say(`! ${msg}`)
+  if (m.drift.broken !== null) say(`! drift unreadable (${m.drift.broken})`)
   if (m.step !== null) say(`step running in this checkout: ${m.step.node} ${m.step.step} (since ${m.step.since}) — interjected work waits for it`)
   for (const n of m.nodes) {
-    const t = n.id; const fu = n.followups
-    if (n.state === 'done') {
-      if (n.role === 'skeleton') say(`${pad(t, 8)} done        (children already sketched → work them; grow only to add beyond the spec${fu.length ? `; followups noted: ${fu.join(' · ')} via revise/verify` : ''})`)
-      else if (fu.length) say(`${pad(t, 8)} done        (followups noted: ${fu.join(' · ')} via revise/verify)`)
-      else say(`${pad(t, 8)} done`)
-    } else if (n.state === 'awaiting-tree-gate') say(`${pad(t, 8)} ${pad(n.status, 12)} (awaiting the tree gate)`)
-    else if (n.state === 'blocked') say(`${pad(t, 8)} ${pad(n.status, 12)} (${n.blocked})`)
-    else if (n.state === 'asleep') say(`${pad(t, 8)} ${pad(n.status, 12)} (waiting on ${n.asleepOn.to} — declared ${n.asleepOn.declared})`)
-    else if (n.state === 'waiting-on-human') say(`${pad(t, 8)} ${pad(n.status, 12)} (waiting on you — below)`)
-    else if (n.state === 'approve') say(`${pad(t, 8)} ${pad(n.status, 12)} → approve (sealed clean gate, nothing to decide — grovespec approve ${t})`)
-    else say(`${pad(t, 8)} ${pad(n.status, 12)} → ${n.next}${n.package !== null ? ` (in ${n.package})` : ''}`)
+    const where = n.package === null ? (n.record === 'planned' ? '  (in no package yet)' : '') : `  (${n.package})`
+    say(`${pad(n.id, 8)} ${n.record}${n.drift ? ' · drift' : ''}${where}`)
   }
-  for (const msg of m.pk.problems) say(`! ${msg}`)
-  for (const p of m.pk.packages.filter(x => x.open)) {
-    say(`${p.id} (${p.model}): ${p.nodes.join(' · ')} — ${p.nodes.filter(t => P.statusOf(t) === 'done').length} of ${p.nodes.length} done; one session runs it (grovespec-package)`)
+  for (const p of m.pk.packages.filter(x => x.status !== 'closed' && x.status !== 'dropped')) {
+    const q = m.queue.find(x => x.p === p)
+    const done = p.works.filter(w => w.status === 'Done').length
+    const at = q === undefined ? '' : q.why !== null ? ` — ${q.why}` : ` → ${q.step}`
+    say(`${p.id} ${p.status} (${p.stage} · ${p.model}): ${p.nodes.join(' · ')} — works ${done} of ${p.works.length} done${at}`)
   }
-  // Rulings parked on the human, split out — so "nothing ready" can never hide an
-  // escalation that is actually waiting on the user.
-  const waiting = []
-  if (m.treeEscalated) {
-    const kind = P.treeGateKind() === 'fidelity' ? 'survey fidelity' : 'decomposition'
-    waiting.push(`${pad('tree', 8)} ${kind} verify escalated — needs a human ruling (${P.reviewDir}/tree.verify.yaml)`)
-  }
-  for (const n of m.nodes) for (const text of n.escalations) waiting.push(`${pad(n.id, 8)} ${text}`)
+  const waiting = m.decisions.filter(d => d.kind === 'escalation')
   if (waiting.length) {
     say('waiting on human:')
-    for (const w of waiting) say(`  ${w}`)
+    for (const w of waiting) say(`  ${pad(w.id, 8)} ${w.text}`)
   }
-  // Real defects parked for a contract change — apart from the record list they ride in.
-  if (m.backlog.routed) say(`routed must-fix: ${m.backlog.routed} — real defects parked for a contract change, each waiting on its "now" or the next plan (grovespec followups lists them first)`)
-  // One line, not one per node: ~120 machine-taken gates across the audited projects
-  // were ratified 0 times, and a block per node repeated on every status buried the rest
-  // of the report. Nor "no human has looked" — a gate whose cycle carried the person's own
-  // rulings was still printed that way; what the record knows is only that the person
-  // has not ratified it.
-  const unratified = m.nodes.filter(n => n.unratified.length)
-  if (unratified.length) {
-    say(`taken by the machine on the cold verdict, not yet ratified by you (${unratified.length}): ${unratified.map(n => `${n.id} ${n.unratified.join('·')}`).join(', ')} — grovespec ratify <id>… records your own look`)
-  }
-  // Live waits are open obligations — while one exists the build is not "all done",
-  // whatever the per-node statuses say (the frozen node cannot reach done asleep).
-  if (m.ws.problems.length === 0 && m.ws.live.length) {
-    say('live waits (the turn follows the newest declaration):')
-    for (const e of m.ws.live) {
-      const landed = P.statusOf(e.to) === 'done' ? ' — target is done: resume and resolve' : ''
-      say(`  ${e.from} → ${e.to}  declared ${e.declared} — ${e.need}${landed}`)
-    }
-  }
+  if (m.backlog.routed) say(`routed must-fix: ${m.backlog.routed} — real defects parked in legacy gate records, each waiting on the next plan (grovespec followups lists them first)`)
+  if (m.unratified.length) say(`taken by the machine on the cold verdict, not yet ratified by you (${m.unratified.length}): ${m.unratified.join(', ')} — grovespec ratify <id>… records your own look`)
   if (hf.broken !== null) say(`! hotfix ledger unreadable (${hf.broken})`)
-  else if (hf.owed.length) say(`hotfix owes its alignment (${hf.owed.length}): ${hf.owed.map(c => `${c.h.slice(0, 7)} "${c.s.slice('hotfix: '.length)}"`).join(' · ')} — next routes it ahead of node work (grovespec-revise §D)`)
-  if (m.gate) { say(`next: grovespec-verify the tree (the ${P.treeGateKind() === 'fidelity' ? 'survey fidelity' : 'decomposition'} gate)`); return 0 }
-  const nexts = m.nodes.filter(n => n.next !== null).map(n => ` ${n.id}`).join('')
-  if (nexts !== '') say(`next:${nexts}`)
-  else if (m.planDue) say(`next: plan — parked work awaits: ${backlogLine(m.backlog)} (grovespec-plan)`)
-  else if (m.planSaw !== null) say(`parked: ${backlogLine(m.backlog)} — what ${m.planSaw} ruled on, untouched since (grovespec-plan when you want to pick from it again)`)
+  else if (hf.owed.length) say(`hotfix owes its alignment (${hf.owed.length}): ${hf.owed.map(c => `${c.h.slice(0, 7)} "${c.s.slice('hotfix: '.length)}"`).join(' · ')} — next routes it ahead of package work (grovespec-revise §D)`)
+  if (m.gate) { say(`next: tree → ${treeSkill(P.treeGateKind())} (the ${P.treeGateKind() === 'fidelity' ? 'survey fidelity' : 'decomposition'} gate)`); return 0 }
+  const nexts = m.queue.filter(q => q.why === null).map(q => `${q.p.id} ${q.step}`)
+  if (nexts.length) say(`next: ${nexts.join(' · ')}`)
+  else if (m.planDue) say(`next: plan — parked work awaits: ${m.parked} (grovespec-plan)`)
+  else if (m.planSaw !== null) say(`parked: ${m.parked} — what ${m.planSaw} ruled on, untouched since (grovespec-plan when you want to pick from it again)`)
+  else if (m.parkedQuiet) say(`parked: ${m.parked} — none opens a milestone (no request you put off, nothing critical); grovespec-plan when you want to pick from it`)
   return 0
 }
 
@@ -1335,50 +1097,43 @@ export function cmdFollowups (P, n = '') {
   return 0
 }
 
-// ===================== check (the top-down gate) =====================
+// ===================== check (what can be worked, and where a node stands) =====================
+//   check            the packages that can be worked now
+//   check WP-N       can this package be worked now — and if not, what it waits for
+//   check TASK-N     the node's record status and the package that holds it
 export function cmdCheck (P, n) {
+  if (/^TASK-[0-9]+$/.test(n)) {
+    if (P.read(P.taskPath(n)) === null) { say(`✗ ${n}: no task file`); return 2 }
+    const p = packageState(P).of(n)
+    say(`${n} ${P.statusOf(n)}${p === null ? (P.statusOf(n) === 'planned' ? ' — in no package yet (grovespec-plan puts it in one)' : '') : ` — in ${p.id} (${p.status})`}`)
+    return 0
+  }
+  if (n !== '' && !/^WP-[0-9]+$/.test(n)) { say('usage: grovespec check [TASK-N|WP-N]'); return 2 }
   if (P.treeGatePending()) {
     say(n === '' ? `✗ ${treeGateMsg(P)}` : `✗ ${n}: ${treeGateMsg(P)}`)
     return 1
   }
-  // A frozen node must never read as ready — a skill auto-routing off this list
-  // would resume work the ledger deliberately parked. Unreadable ledger = refuse to
-  // answer, same reason as cmd-next.
-  const ws = waitState(P)
-  if (ws.problems.length) {
-    for (const m of ws.problems) say(m)
-    say('✗ readiness cannot be answered — the wait ledger is unreadable; fix it, then re-run')
+  const st = packageState(P)
+  if (st.problems.length) {
+    for (const m of st.problems) say(m)
+    say('✗ readiness cannot be answered — fix the package problem above, then re-run')
     return 2
   }
-  const stuck = b => ws.asleepOn(b) !== null
+  const queue = packageQueue(P, st)
   if (n === '') {
-    say('ready to work now (top-down):')
-    let any = false; let doneskel = false
-    for (const t of P.treeIds()) {
-      if (P.statusOf(t) === 'done') {
-        if (P.roleOf(t) === 'skeleton') doneskel = true
-        continue
-      }
-      if (P.unblocked(t, stuck) === 'yes' && ws.asleepOn(t) === null) { say(`  ${pad(t, 8)} ${pad(P.statusOf(t), 12)} → ${P.nextAction(t)}`); any = true }
-    }
-    if (!any) say('  (none — every non-done node is blocked)')
-    if (doneskel) say("  + done skeletons: their children are already sketched (work them above); 'grow' only adds children beyond the spec")
+    say('ready to work now:')
+    const ready = queue.filter(q => q.why === null)
+    for (const q of ready) say(`  ${pad(q.p.id, 8)} ${pad(q.p.status, 8)} → ${q.step}`)
+    if (!ready.length) say(queue.length ? '  (none — every remaining package waits; grovespec next says on what)' : '  (none — no package is planned or open)')
     return 0
   }
-  if (P.read(P.taskPath(n)) === null) { say(`✗ ${n}: no task file`); return 2 }
-  const ub = P.unblocked(n, stuck)
-  if (ub === 'yes') {
-    const asleep = ws.asleepOn(n)
-    if (asleep !== null) {
-      say(`✗ ${n} is NOT ready — waiting on ${asleep.to} (declared ${asleep.declared}): ${asleep.need}. The turn returns when ${asleep.to} answers or goes done.`)
-      return 1
-    }
-    const pkg = packageState(P).openOf(n)
-    say(`✓ ${n} is ready (${P.statusOf(n)}) — parent done, blocked_by done${pkg !== null ? ` or in ${pkg.id} (built earlier in its session)` : ''} → next: ${P.nextAction(n)}`)
-    return 0
-  }
-  say(`✗ ${n} is NOT ready — ${ub.slice(3)}. Do NOT work it (that's bottom-up). Work a node 'grovespec check' lists as ready.`)
-  return 1
+  const p = st.byId(n)
+  if (p === null) { say(`✗ ${n}: no such package`); return 2 }
+  const q = queue.find(x => x.p === p)
+  if (q === undefined) { say(`✗ ${n} is ${p.status} — nothing left to work`); return 1 }
+  if (q.why !== null) { say(`✗ ${n} is NOT ready — ${q.why}`); return 1 }
+  say(`✓ ${n} is ready (${p.status}) → next: ${q.step}`)
+  return 0
 }
 
 // ===================== lang / locale =====================

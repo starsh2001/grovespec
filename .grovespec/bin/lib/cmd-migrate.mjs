@@ -9,6 +9,12 @@
 //                       restructuring.md · requests.md becomes an issue file under
 //                       <paths.issues>/; the old line reads `- [x] … → ISSUE-N`, so the old
 //                       files stay as closed history. One backlog, in the board's format.
+//   migrate packages    (redesign phase 2, v0.32.0) a project written by v0.31.x or earlier
+//                       moves onto the package model: Task statuses become record statuses
+//                       (done → built; sketch · draft · approved → planned), every legacy
+//                       ledger package becomes its own package file, every `followups` item
+//                       in the old gate records becomes an issue, and the spent wait and
+//                       candidate ledgers go. Below, before its code.
 //
 // The one reader the anchors use (source-evidence changeLogOf) decides everything: which
 // lines are link lines, what the entries are, and the order the two places read in — a
@@ -27,19 +33,21 @@
 // comment-blanked line. A proof over the reader's own output passed the second, and one
 // trusting the reader's link decision passed the third — so the line-level half decides
 // for itself which lines may go.)
-import { mkdirSync } from 'node:fs'
-import { topValue } from './core.mjs'
-import { writeAtomic, issueSection } from './project.mjs'
-import { allocateIssueIds, createIssueFile, issueText, ISSUE_SEVERITIES } from './cmd-issue.mjs'
+import { mkdirSync, rmSync } from 'node:fs'
+import { topValue, fmValue, listItems, itemValue, splitLines } from './core.mjs'
+import { writeAtomic, issueSection, LEGACY_UNCHECKED, LEGACY_SEVERITY } from './project.mjs'
+import { allocateIssueIds, createIssueFile, issueText } from './cmd-issue.mjs'
 import { git, porcelainPaths, repoState, showPrefix, gitFailure } from './git.mjs'
 import { stepMark } from './cmd-claim.mjs'
-import { LINK_LINE, SourceEvidenceError, changeLogOf } from './source-evidence.mjs'
+import { LINK_LINE, SourceEvidenceError, changeLogOf } from './refs.mjs'
+import { packagePath, flowList, PACKAGE_ID } from './packages.mjs'
 
 const say = s => process.stdout.write(s + '\n')
 
 export function cmdMigrate (P, what) {
   if (what === 'issues') return migrateIssues(P)
-  if (what !== 'changelog') { say('usage: grovespec migrate changelog|issues'); return 2 }
+  if (what === 'packages') return migratePackages(P)
+  if (what !== 'changelog') { say('usage: grovespec migrate changelog|issues|packages'); return 2 }
   const stop = refusal(P, {
     nothing: 'nothing was moved',
     covers: 'moving the Change Logs now',
@@ -152,8 +160,9 @@ function migrateChangelog (P) {
 // A leading `[high]`-style tag gives the severity, else medium. Proved before a byte is
 // written: each rewritten file differs from the old one only on the converted lines and
 // holds no unchecked item; each issue reads back with the fields it was given.
-const UNCHECKED = /^([ \t]*- )\[ \]([ \t]?)(.*?)(\r?)$/
-const TAG = new RegExp(`^\\[(${ISSUE_SEVERITIES.join('|')})\\][ \\t]*`, 'i')
+// Item and tag come from project.mjs's one parser: the routing counts the same lines.
+const UNCHECKED = LEGACY_UNCHECKED
+const TAG = LEGACY_SEVERITY
 const DATE = /^([0-9]{4}-[0-9]{2}-[0-9]{2})[ \t]*(?:[—:-][ \t]*)?/
 
 function migrateIssues (P) {
@@ -270,6 +279,357 @@ function migrateIssues (P) {
   say('each old line now reads `- [x] … → ISSUE-N` — the old files stay as closed history')
   say(`commit them as one change, apart from any step: migrate: backlog moved to ${rel(P.issuesDir)}/`)
   return 0
+}
+
+// ===================== migrate packages =====================
+// The node model ends here: a node keeps its spec and a record status the packages give it,
+// and a package is the only unit of work. What an older project holds of the node model, and
+// where each goes:
+//   Task status        done → built; sketch · draft · approved → planned (the status line
+//                      only — every other byte of the Task stays)
+//   packages.yaml      each closed or dropped entry → <paths.packages>/WP-N.md, same id, its
+//                      model, nodes and times, stage main, one work per node; then the
+//                      ledger goes
+//   followups          each item of a node or tree gate record → an issue (the code path
+//                      `issue add` writes), Source `review — <record>`; then the key leaves
+//                      that record — the record stays as history, the backlog stops counting it
+//   waits · candidates spent ledgers (empty, every entry resolved or closed) go
+// What the package model has no place for is refused, never guessed: a node mid-cycle
+// (implemented · reviewed · fixed), a live wait, an open candidate, an open ledger package,
+// unchecked legacy backlog items. Everything is proved over what would be written before a
+// byte is, the way `migrate issues` does — a refusal writes nothing and burns no id.
+const LEGACY_RECORD = { done: 'built', sketch: 'planned', draft: 'planned', approved: 'planned' }
+const IN_FLIGHT = ['implemented', 'reviewed', 'fixed']
+const RECORDS = ['planned', 'in-progress', 'built']
+// A followup's category decides the issue it becomes: the five must-fix classes were real
+// defects parked for a contract change, the two record classes worked only on a pick.
+// Pre-0.13 items carry a severity instead; an unclassified one is an improvement to look at.
+const BY_CATEGORY = {
+  crash: ['bug', 'high'],
+  'requirement-unmet': ['bug', 'high'],
+  'normal-use-bug': ['bug', 'high'],
+  'easy-abuse': ['bug', 'high'],
+  'security-hole': ['bug', 'critical'],
+  'harmless-bug': ['bug', 'low'],
+  improvement: ['improvement', 'low']
+}
+const BY_SEVERITY = { critical: ['bug', 'high'], 'should-fix': ['bug', 'medium'], 'nice-to-have': ['improvement', 'low'] }
+const ISO_TS = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$/
+// The legacy ledgers' own unquoting: single quotes doubled inside, double quotes escaped.
+const bare = s => {
+  const t = String(s ?? '').trim()
+  if (t.length >= 2 && t.startsWith("'") && t.endsWith("'")) return t.slice(1, -1).replace(/''/g, "'")
+  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) return t.slice(1, -1).replace(/\\(["\\])/g, '$1')
+  return t
+}
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
+
+function migratePackages (P) {
+  const rel = p => p.slice(P.root.length + 1)
+  const ledger = name => `${P.root}/.grovespec/${name}.yaml`
+  const [pkgLedger, waitLedger, candLedger] = ['packages', 'waits', 'candidates'].map(ledger)
+  const stop = refusal(P, {
+    nothing: 'nothing was migrated',
+    covers: 'migrating onto packages now',
+    files: 'the Task files and the records',
+    dirtyAt: 'to the Task files, the packages, the issues, the gate records or the legacy ledgers',
+    scope: [`${rel(P.tasksDir)}/`, `${rel(P.packagesDir)}/`, `${rel(P.issuesDir)}/`, `${rel(P.reviewDir)}/`,
+      rel(pkgLedger), rel(waitLedger), rel(candLedger)]
+  })
+  if (stop !== null) return stop
+
+  const refused = []
+  const settleOld = 'with the runtime that wrote it (v0.31.x)'
+
+  // ---- the Task statuses ----
+  const was = new Map()                                    // TASK-N → its status before
+  const tasks = []
+  for (const f of P.taskFiles()) {
+    const tid = P.tidOf(f)
+    const text = P.read(f) ?? ''
+    const v = fmValue(text, 'status')
+    was.set(tid, v)
+    if (RECORDS.includes(v)) continue
+    if (IN_FLIGHT.includes(v)) {
+      refused.push(`${tid} is ${v} — a node mid-cycle has no place in the package model; finish that cycle to done ${settleOld}, or reopen it to draft there (grovespec reopen ${tid} draft), then re-run`)
+      continue
+    }
+    if (!own(LEGACY_RECORD, v)) {
+      refused.push(`${tid} has status '${v}' — neither a v0.31.x status (sketch · draft · approved · implemented · reviewed · fixed · done) nor a record status; set the one it had by hand, then re-run`)
+      continue
+    }
+    tasks.push({ f, tid, text, from: v, to: LEGACY_RECORD[v] })
+  }
+  const doneBefore = t => was.get(t) === 'done' || was.get(t) === 'built'
+
+  // ---- the wait ledger: live entries refuse; a spent one goes ----
+  let dropWaits = false
+  const wt = P.read(waitLedger)
+  if (wt !== null) {
+    if (!/^waits[ \t]*:/m.test(wt)) refused.push(`${rel(waitLedger)} has no top-level 'waits:' list — it cannot be read; repair it ${settleOld}, or delete it if it holds nothing, then re-run`)
+    else {
+      const live = listItems(wt, 'waits').map((it, i) => ({ n: i + 1, from: bare(itemValue(it, 'from')), to: bare(itemValue(it, 'to')), need: bare(itemValue(it, 'need')), resolved: bare(itemValue(it, 'resolved')) }))
+        .filter(e => e.resolved === '')
+      for (const e of live) refused.push(`${rel(waitLedger)} entry ${e.n}: ${e.from || '?'} waits on ${e.to || '?'}${e.need ? ` (${e.need})` : ''} — unresolved; settle it ${settleOld}: build what it waits for, then grovespec wait resolve ${e.from} ${e.to} "<answer>"; then re-run`)
+      dropWaits = live.length === 0
+    }
+  }
+
+  // ---- the candidate ledger: an open entry (armed or still waiting) refuses ----
+  let dropCands = false
+  const ct = P.read(candLedger)
+  if (ct !== null) {
+    const top = ct.match(/^candidates[ \t]*:(.*)$/m)
+    if (top === null || !/^[ \t]*(\[\][ \t]*)?(#.*)?$/.test(top[1])) refused.push(`${rel(candLedger)} has no readable top-level 'candidates:' list — repair it ${settleOld}, or delete it if it holds nothing, then re-run`)
+    else {
+      const open = listItems(ct, 'candidates').map(it => ({ node: bare(itemValue(it, 'node')), from: bare(itemValue(it, 'from')), closed: bare(itemValue(it, 'closed')) }))
+        .filter(e => e.closed === '')
+      for (const e of open) {
+        const armed = was.get(e.from) === 'done'
+        refused.push(`${rel(candLedger)}: ${e.node || '?'} is an open candidate of ${e.from || '?'}'s contract change (${armed ? 'armed — its origin is done, the recheck is due' : 'waiting — its origin is not done yet'}); ${armed ? 'judge it' : `finish ${e.from || 'the origin'}, then judge it`} (grovespec-recheck) under the runtime that wrote it (v0.31.x), then re-run`)
+      }
+      dropCands = open.length === 0
+    }
+  }
+
+  // ---- the legacy package ledger: closed and dropped entries become package files ----
+  const legacy = []
+  const pt = P.read(pkgLedger)
+  if (pt !== null) {
+    if (!/^packages[ \t]*:/m.test(pt)) refused.push(`${rel(pkgLedger)} has no top-level 'packages:' list — it cannot be read; repair it ${settleOld}, then re-run`)
+    const seen = new Set()
+    listItems(pt, 'packages').forEach((it, i) => {
+      const p = {
+        id: bare(itemValue(it, 'id')),
+        model: bare(itemValue(it, 'model')),
+        nodes: bare(itemValue(it, 'nodes')).replace(/^\[|\]$/g, '').split(/[\s,]+/).filter(Boolean),
+        declared: bare(itemValue(it, 'declared')),
+        dropped: bare(itemValue(it, 'dropped')),
+        closed: bare(itemValue(it, 'closed'))
+      }
+      const at = `${rel(pkgLedger)} entry ${i + 1}`
+      const bad = []
+      if (!PACKAGE_ID.test(p.id)) bad.push(`'id' is not a WP-N id`)
+      else if (seen.has(p.id)) bad.push(`${p.id} appears twice`)
+      seen.add(p.id)
+      if (p.model === '') bad.push(`'model' is empty`)
+      if (p.nodes.length === 0 || p.nodes.some(t => !/^TASK-[0-9]+$/.test(t))) bad.push(`'nodes' is not a list of TASK ids`)
+      if (!ISO_TS.test(p.declared)) bad.push(`'declared' is not an ISO-8601 UTC timestamp`)
+      for (const k of ['dropped', 'closed']) if (p[k] !== '' && !ISO_TS.test(p[k])) bad.push(`'${k}' is neither empty nor an ISO-8601 UTC timestamp`)
+      if (bad.length) { refused.push(`${at} cannot be read — ${bad.join(' · ')}; repair it by hand, then re-run`); return }
+      const left = p.nodes.filter(t => !doneBefore(t))
+      if (p.dropped === '' && p.closed === '' && left.length) {
+        refused.push(`${rel(pkgLedger)}: ${p.id} is open — ${left.map(t => `${t} (${was.get(t) || 'gone'})`).join(' · ')} not done; finish it ${settleOld}, or put it down there (grovespec package drop ${p.id}), then re-run`)
+        return
+      }
+      if (P.read(packagePath(P, p.id)) !== null) { refused.push(`${rel(pkgLedger)}: ${p.id} — and ${rel(packagePath(P, p.id))} already exists; one id cannot name two packages — rename the file's package (a new id: grovespec package add), then re-run`); return }
+      p.status = p.dropped !== '' ? 'dropped' : 'closed'
+      legacy.push(p)
+    })
+  }
+
+  // ---- the legacy backlog files go first, through their own migration ----
+  for (const path of [P.findingsPath, P.restructuringPath, P.requestsPath]) {
+    const n = P.backlogItemCount(path)
+    if (n) refused.push(`${rel(path)} holds ${n} unchecked item(s) — run grovespec migrate issues first and commit it on its own, then re-run`)
+  }
+
+  // ---- the followups: every item a node or tree gate record parks (allFollowups' reader) ----
+  const records = []
+  for (const f of P.reviewFiles()) {
+    const base = f.slice(f.lastIndexOf('/') + 1)
+    const m = /^(TASK-[0-9]+)\.(verify|review)\.yaml$/.exec(base)
+    if (m === null && base !== 'tree.verify.yaml') continue
+    const text = P.read(f) ?? ''
+    const items = listItems(text, 'followups')
+    if (!items.length) continue
+    const cut = withoutFollowups(text)
+    if (cut === null) { refused.push(`${rel(f)}: its followups block cannot be cut out cleanly (a line inside it at the first column) — move its items to issues by hand (grovespec issue add), delete the key, then re-run`); continue }
+    const who = m ? m[1] : 'the tree'
+    const lane = m ? (m[2] === 'verify' ? 'spec' : 'result') : 'tree'
+    records.push({
+      f,
+      text,
+      cut,
+      items: items.map(it => followupIssue(it, { who, lane, source: `review — ${rel(f)}`, nodes: m ? [m[1]] : [...new Set(it.match(/\bTASK-[0-9]+\b/g) ?? [])] }))
+    })
+  }
+
+  if (refused.length) {
+    say('cannot migrate onto packages yet — nothing was migrated; settle each of these first:')
+    for (const r of refused) say(`  ${r}`)
+    return 2
+  }
+  const total = records.reduce((n, r) => n + r.items.length, 0)
+  if (!tasks.length && pt === null && wt === null && ct === null && total === 0) {
+    say('nothing to migrate — every Task carries a record status (planned · in-progress · built), no legacy package, wait or candidate ledger is left, and no gate record holds followups')
+    return 0
+  }
+
+  // ---- render, then prove — on placeholders before any id is issued, then on the real ids ----
+  const taskOut = tasks.map(t => ({ ...t, out: retagStatus(t.text, t.to) }))
+  const taskProof = taskOut.every(t => {
+    if (t.out === null) return false
+    const a = t.text.split('\n')
+    const b = t.out.split('\n')
+    return a.length === b.length && a.filter((l, i) => l !== b[i]).length === 1 && fmValue(t.out, 'status') === t.to
+  })
+  if (!taskProof) {
+    const bad = taskOut.filter(t => t.out === null).map(t => t.tid)
+    say(`the status line of ${bad.length ? bad.join(' · ') : 'a Task'} cannot be rewritten alone (no frontmatter status line) — nothing was migrated; fix it by hand, then re-run`)
+    return 2
+  }
+  const pkgOut = legacy.map(p => ({ p, path: packagePath(P, p.id), text: legacyPackageText(P, p, doneBefore) }))
+  const pkgProof = pkgOut.every(({ p, text }) =>
+    fmValue(text, 'id') === p.id && fmValue(text, 'status') === p.status && fmValue(text, 'model') === p.model &&
+    flowList(fmValue(text, 'nodes')).join(' ') === p.nodes.join(' ') && fmValue(text, 'opened') === p.declared &&
+    fmValue(text, 'closed') === (p.dropped || p.closed))
+  // A record loses its followups and nothing else: every other top-level field reads the same.
+  const topKeys = t => splitLines(t).map(l => /^([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:/.exec(l)?.[1]).filter(k => k && k !== 'followups')
+  const recProof = records.every(r => listItems(r.cut, 'followups').length === 0 && !/^followups[ \t]*:/m.test(r.cut) &&
+    topKeys(r.text).join(' ') === topKeys(r.cut).join(' ') && topKeys(r.text).every(k => topValue(r.cut, k) === topValue(r.text, k)))
+  const render = ids => {
+    let k = 0
+    return records.flatMap(r => r.items.map(x => ({ id: ids[k++], x, text: issueText(x) })))
+  }
+  const proof = issues => issues.every(({ x, text }) =>
+    issueSection(text, 'Status', true) === 'Open' && issueSection(text, 'Type') === x.type &&
+    issueSection(text, 'Severity') === x.severity && issueSection(text, 'Source') === x.source &&
+    issueSection(text, 'Nodes') === x.nodes.join(' · ') && text.startsWith(`# ${x.title}\n`) &&
+    x.verbatim.every(l => text.includes(`\n${l}\n`)))
+  if (!pkgProof || !recProof || !proof(render(Array.from({ length: total }, (_, n) => `ISSUE-0${n}`)))) {
+    say('the migration would not read back as written (a package file, a record without its followups, or an issue that keeps its item) — nothing was migrated')
+    return 2
+  }
+  let issues = []
+  if (total) {
+    const got = allocateIssueIds(P, total)
+    if (got.refused) { say(`cannot issue ids — ${got.refused}; nothing was migrated`); return 2 }
+    issues = render(got.ids)
+    if (!proof(issues)) { say('the migration did not prove out on the issued ids — nothing was migrated'); return 2 }
+    const taken = issues.map(x => `${P.issuesDir}/${x.id}.md`).filter(p => P.read(p) !== null)
+    if (taken.length) { say(`already present: ${taken.join(' · ')} — another writer took these ids; nothing was migrated (re-run)`); return 2 }
+  }
+
+  // ---- write: the issues, then the records they leave, the package files, the Tasks, the ledgers ----
+  if (issues.length) mkdirSync(P.issuesDir, { recursive: true })
+  for (const x of issues) {
+    if (createIssueFile(`${P.issuesDir}/${x.id}.md`, x.text) === 'exists') {
+      say(`${P.issuesDir}/${x.id}.md appeared while migrating — stopped before any record, package or Task was rewritten; the issue files written so far stay (delete them, then re-run)`)
+      return 2
+    }
+  }
+  for (const r of records) writeAtomic(r.f, r.cut)
+  if (pkgOut.length) mkdirSync(P.packagesDir, { recursive: true })
+  for (const o of pkgOut) writeAtomic(o.path, o.text)
+  for (const t of taskOut) writeAtomic(t.f, t.out)
+  if (pt !== null) rmSync(pkgLedger, { force: true })
+  if (dropWaits) rmSync(waitLedger, { force: true })
+  if (dropCands) rmSync(candLedger, { force: true })
+  P.forget()
+
+  say('migrated onto packages (GroveSpec v0.32.0):')
+  for (const [from, label] of [['done', 'done → built'], ['approved', 'approved → planned'], ['draft', 'draft → planned'], ['sketch', 'sketch → planned']]) {
+    const these = taskOut.filter(t => t.from === from).map(t => t.tid)
+    if (these.length) say(`  Task status ${label}: ${these.join(' · ')}`)
+  }
+  if (pt !== null) say(`  ${rel(pkgLedger)} → ${legacy.length ? legacy.map(p => `${rel(packagePath(P, p.id))} (${p.status})`).join(' · ') : 'no entries'}; the ledger is removed`)
+  if (total) {
+    say(`  followups → ${total} issue(s) under ${rel(P.issuesDir)}/; the key is removed from each record, which stays as history:`)
+    let k = 0
+    for (const r of records) say(`    ${rel(r.f)}: ${r.items.map(() => issues[k++].id).join(' · ')}`)
+  }
+  const gone = [[dropWaits, waitLedger, 'every wait resolved'], [dropCands, candLedger, 'every candidate closed']].filter(([d]) => d)
+  if (gone.length) say(`  removed: ${gone.map(([, p, why]) => `${rel(p)} (${why})`).join(' · ')}`)
+  if (P.read(P.treeYamlPath()) === null && P.taskFiles().some(f => P.fm(f, 'status') === 'planned')) {
+    say('note: planned nodes and no tree record — the decomposition gate is armed before any package starts (grovespec next names it)')
+  }
+  say('commit them as one change, apart from any step: migrate: onto packages (GroveSpec v0.32.0)')
+  return 0
+}
+
+// The status line rewritten in place — its key, spacing, quotes and any trailing comment
+// kept — and nothing else. null when the frontmatter has no status line to rewrite.
+function retagStatus (text, value) {
+  const lines = text.split('\n')
+  const fence = l => /^---[ \t]*\r?$/.test(l)
+  let i = lines[0] !== undefined && fence(lines[0].replace(/^\uFEFF/, '')) ? 1 : -1
+  if (i === -1) return null
+  for (; i < lines.length && !fence(lines[i]); i++) {
+    const m = /^(status[ \t]*:[ \t]*)(["']?)([A-Za-z-]+)(["']?)(.*)(\r?)$/.exec(lines[i])
+    if (m) { lines[i] = `${m[1]}${m[2]}${value}${m[4]}${m[5]}${m[6]}`; return lines.join('\n') }
+  }
+  return null
+}
+
+// The record without its `followups:` block — the key line and every indented or blank line
+// under it, up to the next top-level line; one blank line closes the gap it leaves. null when
+// the block cannot be told apart (nothing follows the key it could own).
+function withoutFollowups (text) {
+  const lines = text.split('\n')
+  const at = lines.findIndex(l => /^followups[ \t]*:/.test(l))
+  if (at === -1) return null
+  let end = at + 1
+  let last = at
+  for (; end < lines.length; end++) {
+    const l = lines[end].replace(/\r$/, '')
+    if (l.trim() === '') continue
+    if (!/^[ \t]/.test(l)) break
+    last = end
+  }
+  if (last === at) return null
+  const blank = i => i >= 0 && i < lines.length && lines[i].replace(/\r$/, '').trim() === ''
+  let from = at
+  let to = last + 1
+  while (blank(to) && to < lines.length - 1) to++
+  if (to === lines.length - 1 && lines[to] === '') { while (blank(from - 1)) from-- }   // the block ran to the end
+  else if (!blank(from - 1)) to = last + 1                                             // no gap above: keep the one below
+  return [...lines.slice(0, from), ...lines.slice(to)].join('\n')
+}
+
+// One followup item as the issue it becomes — issueText's fields, plus the item's own lines
+// (dedented) the description quotes as an indented block, so nothing the reviewer wrote is lost.
+function followupIssue (item, { who, lane, source, nodes }) {
+  const f = k => bare(itemValue(item, k))
+  const category = f('category')
+  const severity = f('severity')
+  const [type, sev] = BY_CATEGORY[category] ?? BY_SEVERITY[severity] ?? ['improvement', 'medium']
+  const raw = item.split('\n').map(l => l.replace(/\r$/, ''))
+  const indent = Math.min(...raw.filter(l => l.trim() !== '').map(l => l.search(/\S/)))
+  const verbatim = raw.map(l => l.trim() === '' ? '' : `    ${l.slice(indent)}`)
+  while (verbatim.length && verbatim.at(-1) === '') verbatim.pop()
+  const said = (f('what') || f('family') || `a ${lane} followup of ${who}`).replace(/\s+/g, ' ').trim()
+  const cls = category ? `category ${category}` : severity ? `pre-0.13 severity ${severity}` : 'unclassified'
+  return {
+    title: said.length > 100 ? `${said.slice(0, 100).replace(/\s+\S*$/, '')}…` : said,
+    description: `Parked in ${who === 'the tree' ? 'the tree' : `${who}'s ${lane}`} gate record before work packages (${cls}); moved here by grovespec migrate packages. The record item, as it was:\n\n${verbatim.join('\n')}`,
+    severity: sev,
+    type,
+    source,
+    nodes,
+    verbatim: verbatim.filter(l => l !== '')
+  }
+}
+
+// A legacy ledger entry as the package file it becomes: history, so closed or dropped, its
+// times kept (declared → opened; closed, or dropped → closed — what `package drop` stamps).
+function legacyPackageText (P, p, doneBefore) {
+  const ended = p.dropped || p.closed
+  const name = t => (P.nameOf(t) || '').replace(/^"(.*)"$/, '$1') || '(no longer in the tree)'
+  const works = p.nodes.flatMap((t, i) => [
+    `### W${i + 1} ${t} · ${name(t)}`,
+    `- Status: ${doneBefore(t) ? 'Done' : 'Todo'}`,
+    `- Nodes: ${t}`,
+    '- Issues:',
+    doneBefore(t) ? 'Built through the per-node gates of the model before work packages; its records stay under the review directory.' : 'Not built when the package was put down.',
+    ''
+  ])
+  return ['---', `id: ${p.id}`, 'stage: main', `status: ${p.status}`, `model: ${p.model}`, `nodes: [${p.nodes.join(', ')}]`, 'after: []',
+    'scope:', `opened: ${p.declared}`, `closed: ${ended}`.trimEnd(), '---',
+    `# ${p.id} — ${p.nodes.join(' · ')} (migrated)`, '',
+    '## Goal',
+    `Migrated from the legacy package ledger (.grovespec/packages.yaml) by grovespec migrate packages (GroveSpec v0.32.0) — declared ${p.declared}${p.closed ? `, closed ${p.closed}` : ''}${p.dropped ? `, dropped ${p.dropped}` : ''}. ${p.dropped ? 'It was put down before it finished; its nodes went on without it.' : 'One session built its nodes through the per-node gates; nothing here is left to do.'}`, '',
+    '## Works', ...works].join('\n')
 }
 
 const nonBlank = lines => lines.map(l => l.replace(/\r$/, '')).filter(l => l.trim() !== '')

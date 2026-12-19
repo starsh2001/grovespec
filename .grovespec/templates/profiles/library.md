@@ -1,5 +1,5 @@
 # Structure profile — library
-<!-- Copied into conventions.md `### Structure` (in config.language) with the tree for this project's stack only. A difference the person asks for goes under "Deviations". Roots follow config paths (src · tests · docs). -->
+<!-- Copied into conventions.md `### Structure` (in config.language) with the tree for this project's stack only — kept a pattern with its example names, never one entry per feature. A difference the person asks for goes under "Deviations". Roots follow config paths (src · tests · docs). -->
 
 - **One public surface.** A single entry module (`__init__.py`, `index.ts`, the public types of the assembly) exports what users import. Everything else is internal (`_internal/`, `internal/`, `internal` access) and may change without notice.
 - **Code by concept.** One module per concept the library offers (`parse/`, `format/`). A concept splits when it holds two things a user would name separately.

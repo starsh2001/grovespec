@@ -157,7 +157,7 @@ async function main () {
     let task = ''
     try { task = readFileSync(`${root}/${tasksDir}/${owner}.md`, 'utf8') } catch { continue }
     const status = (task.match(/^status:\s*(\S+)/m) ?? [])[1] ?? ''
-    if (status !== 'done') continue // an open node's edits belong to its live cycle — no nag
+    if (status !== 'built') continue // a node a package is building: its edits belong to that cycle — no nag
     const name = (task.match(/^name:\s*"?([^"\n]*)"?\s*$/m) ?? [])[1] ?? ''
 
     // Both sides of the edit: DELETING or renaming a contract name is the edit that
@@ -181,11 +181,11 @@ async function main () {
     const who = `${owner}${name ? `(${name})` : ''}`
     const msg = hit === null
       ? (ko
-          ? `GroveSpec: 이 파일은 done 노드 ${who} 소유입니다. 계약 안쪽 수정이면 그대로 진행하세요 — fresh 가 장부에 올려 두고, 나중에 한꺼번에 정리할 때 흡수됩니다.`
-          : `GroveSpec: this file belongs to done node ${who}. An inside-the-contract fix proceeds as-is — fresh ledgers it and a later cleanup batch absorbs it.`)
+          ? `GroveSpec: 이 파일은 built 노드 ${who} 소유입니다. 계약 안쪽 수정이면 그대로 진행하세요 — fresh 가 장부에 올려 두고, 나중에 한꺼번에 정리할 때 흡수됩니다.`
+          : `GroveSpec: this file belongs to built node ${who}. An inside-the-contract fix proceeds as-is — fresh ledgers it and a later cleanup batch absorbs it.`)
       : (ko
-          ? `GroveSpec: 이 파일은 done 노드 ${who} 소유이고, 이 편집은 그 계약 표면(\`${hit}\`)에 닿습니다. 계약이 바뀌면 grovespec-revise 로 여세요 — 소비자가 읽기 전에. 계약이 안 바뀌면 그대로 진행합니다.`
-          : `GroveSpec: this file belongs to done node ${who}, and this edit touches its Contract surface (\`${hit}\`). If the contract changes, open it with grovespec-revise — before a consumer reads it. If not, proceed.`)
+          ? `GroveSpec: 이 파일은 built 노드 ${who} 소유이고, 이 편집은 그 계약 표면(\`${hit}\`)에 닿습니다. 계약이 바뀌면 grovespec-revise 로 여세요 — 소비자가 읽기 전에. 계약이 안 바뀌면 그대로 진행합니다.`
+          : `GroveSpec: this file belongs to built node ${who}, and this edit touches its Contract surface (\`${hit}\`). If the contract changes, open it with grovespec-revise — before a consumer reads it. If not, proceed.`)
     advice.push({ rel, msg })
   }
   // Interjected work: a product edit while the milestone is open and no step is running
@@ -200,15 +200,15 @@ async function main () {
         let text = ''
         try { text = readFileSync(`${root}/${tasksDir}/${r.tid}.md`, 'utf8') } catch { continue }
         const st = core.fmValue(text, 'status')
-        if (st !== 'done') { open = `${r.tid} ${st}`; break }
+        if (st !== 'built') { open = `${r.tid} ${st}`; break }
       }
     }
     if (open !== null) {
       advice.unshift({
         rel: '',
         msg: ko
-          ? `GroveSpec: 이 체크아웃에서 돌고 있는 GroveSpec 단계가 없고 마일스톤이 진행 중입니다(${open}). 단계 밖의 이 편집은 끼어든 작업입니다 — 사람에게 '지금'인지 '다음 마일스톤'인지 물으세요. 지금이면 따로 커밋합니다 — 기다릴 수 없는 수정이면 \`hotfix: …\` 로(next 가 스펙 맞추기부터 내놓습니다), 그 밖에는 fresh 가 기록하고 다음 plan 이 정리합니다(결과 봉인을 기다리는 노드가 있으면 그 승인부터). 다음 마일스톤이면 이 편집을 되돌리고 요청을 이슈로 남깁니다(\`grovespec issue add --type improvement --source request\`). (FORMATS.md "Interjected work")`
-          : `GroveSpec: no GroveSpec step is running in this checkout and the milestone is open (${open}). An edit outside a step is interjected work — ask the person: now or next milestone. Now: commit it on its own — as \`hotfix: …\` when it is a fix that cannot wait (next then routes its spec alignment first); otherwise fresh records it and the next plan reconciles it (if a node's result seal is pending, it is approved first). Next milestone: undo this edit and record the request as an issue (\`grovespec issue add --type improvement --source request\`). (FORMATS.md "Interjected work")`
+          ? `GroveSpec: 이 체크아웃에서 돌고 있는 GroveSpec 단계가 없고 마일스톤이 진행 중입니다(${open}). 단계 밖의 이 편집은 끼어든 작업입니다 — 사람에게 '지금'인지 '다음 마일스톤'인지 물으세요. 지금이면 따로 커밋합니다 — 기다릴 수 없는 수정이면 \`hotfix: …\` 로(next 가 스펙 맞추기부터 내놓습니다), 그 밖에는 fresh 가 기록하고 다음 plan 이 정리합니다(결과 봉인을 기다리는 노드가 있으면 그 승인부터). 다음 마일스톤이면 이 편집을 되돌리고 요청을 이슈로 남깁니다(\`grovespec issue add --type improvement --severity medium --source request\`). (FORMATS.md "Interjected work")`
+          : `GroveSpec: no GroveSpec step is running in this checkout and the milestone is open (${open}). An edit outside a step is interjected work — ask the person: now or next milestone. Now: commit it on its own — as \`hotfix: …\` when it is a fix that cannot wait (next then routes its spec alignment first); otherwise fresh records it and the next plan reconciles it (if a package's result seal is pending, it is approved first). Next milestone: undo this edit and record the request as an issue (\`grovespec issue add --type improvement --severity medium --source request\`). (FORMATS.md "Interjected work")`
       })
     }
   }

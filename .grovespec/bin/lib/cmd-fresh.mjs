@@ -6,7 +6,7 @@
 // A REPORT, not a gate: a human may hot-fix deliberately; the answer is grovespec-revise
 // (reconcile spec ↔ code), so validate stays green and this command surfaces the list.
 // Exit 1 when signals exist (CI can watch it); the skills surface it, never block on it.
-import { git, porcelainPaths, repoState, shallowState, showPrefix, log, mergeHashes, TASK_COMMIT, SKILL_COMMIT, HOTFIX_COMMIT, alignedBy, gitFailure } from './git.mjs'
+import { git, porcelainPaths, repoState, shallowState, log, projectLog, historyFiles, mergeHashes, TASK_COMMIT, SKILL_COMMIT, HOTFIX_COMMIT, alignedBy, gitFailure } from './git.mjs'
 
 const say = s => process.stdout.write(s + '\n')
 const PLAN_COMMIT = /^plan #[0-9]+: /
@@ -20,43 +20,8 @@ const PLAN_COMMIT = /^plan #[0-9]+: /
 // call instead of leaving it to an agent's or a person's judgment at absorption
 // time. The hook (bin/hook-route.mjs) mirrors these two helpers at edit time.
 
-// Every commit HEAD reaches, oldest first, with the files it touched — ONE git call
-// (v0.24.0). fresh asked git once per commit (and once per file for its owner), which
-// was tolerable over src/tests; the watched scope now covers resources too, and on a
-// real project with art commits that cost minutes, each git start nearly a second.
-// null when git log fails. A rename lists both of its paths (--no-renames, the rule
-// git.mjs touched() states): a move OUT of a watched area or a nested project's subtree
-// changed it, and git's rename view shows only where the file went (Codex re-review
-// 2026-11-09, R1 · R3).
-function historyFiles (P) {
-  const r = git(P.root, ['log', '--reverse', '--format=%x01%H%x02%s', '--name-only', '-z', '--diff-merges=first-parent', '--no-renames', 'HEAD'])
-  if (!r.ok) return null
-  const out = []
-  for (const chunk of r.out.split('\x01')) {
-    const cut = chunk.indexOf('\x02')
-    if (cut === -1) continue
-    const rest = chunk.slice(cut + 1)
-    const end = rest.indexOf('\0')
-    out.push({
-      h: chunk.slice(0, cut),
-      s: end === -1 ? rest : rest.slice(0, end),
-      files: end === -1 ? [] : rest.slice(end + 1).replace(/^\n/, '').split('\0').filter(Boolean)
-    })
-  }
-  return out
-}
-
-// The commits of a project nested in a larger repository: those whose change — a merge's
-// against its first parent, what it brought into this line — touches the project's subtree.
-// Not `git rev-list HEAD -- .`: history simplification drops a merge that matches one of
-// its parents there, which is exactly an ordinary `--no-ff` merge of a branch (Codex review
-// 2026-11-09, F1) — and both sides of a rename count (R1). An empty commit touches nothing,
-// so it is never the project's — the limit the nested filters always stated. null when git
-// log fails.
-export function nestedCommits (P, pfx) {
-  const hist = historyFiles(P)
-  return hist === null ? null : new Set(hist.filter(c => c.files.some(f => f.startsWith(pfx))).map(c => c.h))
-}
+// historyFiles (every commit with its files, one git call) and projectLog (this project's
+// commits, nested or not) live in git.mjs — every reader of commit subjects shares them.
 
 // Owner = the most recent `TASK-N:` cycle commit touching the file — now, or (for a
 // graded commit) just before that commit landed. `wanted` names the commits whose
@@ -144,13 +109,14 @@ export function freshSignals (P) {
   // ordinary life (none of its commits TASK-prefixed) would all read as this project's
   // signals — and a project checked into a bigger repo would see its `next` change as
   // that repo's history grows. Nested projects keep the uncommitted signals above.
-  if (nested) return { dirty, offband: [], adoption: null, repo: true, areas, nested, outsideOwn, broken: null }
+  if (nested) return { dirty, offband: [], adoption: null, repo: true, areas, nested, outsideOwn, inAreas, broken: null }
 
   // The adoption anchor — where history stops being baseline and starts owing TASK-
   // attribution. Primary: the commit that first brings `.grovespec` in (survives squash
   // merges and hand adoption, where no TASK- prefix exists; brownfield code predates it,
   // so the mapped baseline stays exempt). Fallback: the first TASK- commit (a repo that
   // never committed `.grovespec` — e.g. it is ignored — still gets an anchor).
+  // (Toplevel only, from here on — where every commit is the project's, log() IS projectLog.)
   const all = log(P.root)
   if (all === null) return { dirty, offband: [], adoption: null, repo: true, areas, nested, broken: 'git log failed' }
   const gs = all.length ? git(P.root, ['rev-list', '--reverse', 'HEAD', '--', '.grovespec']) : { ok: true, out: '' }
@@ -194,9 +160,28 @@ export function freshSignals (P) {
       if (!after.has(c.h) || merges.has(c.h) || TASK_COMMIT.test(c.s) || SKILL_COMMIT.test(c.s) || (HOTFIX_COMMIT.test(c.s) && aligned(c.h))) continue
       if ((filesOf.get(c.h) ?? []).some(inAreas)) offband.push({ ...c, files: filesOf.get(c.h) })
     }
-    return { dirty, offband, adoption, anchor, planned: plan !== null, repo: true, areas, nested, outsideOwn, hist, broken: null }
+    return { dirty, offband, adoption, anchor, planned: plan !== null, repo: true, areas, nested, outsideOwn, inAreas, hist, broken: null }
   }
-  return { dirty, offband, adoption, anchor: null, planned: false, repo: true, areas, nested, outsideOwn, hist: [], broken: null }
+  return { dirty, offband, adoption, anchor: null, planned: false, repo: true, areas, nested, outsideOwn, inAreas, hist: [], broken: null }
+}
+
+// Drift — a node whose code moved outside the skills: the owner of a file fresh lists, now
+// (uncommitted) or as the out-of-band commit found it. Computed every time, never stored
+// (redesign phase 2, P2). { nodes: Set, broken } — broken = the signals could not be read.
+// Paths stay repository-relative end to end — git's status and log both print them so — and
+// the filter is fresh's own area test, which strips a nested project's prefix before asking
+// whether a path is GroveSpec's. A nested project has only uncommitted signals; their owners
+// come from the same history (status --json said drift: false there while fresh listed the
+// change — Codex review 2026-12-15, K2).
+export function driftNodes (P, sig = freshSignals(P)) {
+  if (sig.broken !== null || !sig.repo) return { nodes: new Set(), broken: sig.broken }
+  const hist = sig.nested ? (sig.dirty.length ? historyFiles(P) : []) : (sig.hist ?? [])
+  if (hist === null) return { nodes: new Set(), broken: 'git log --name-only failed (git >= 2.31 required)' }
+  const idx = ownerIndex(hist, new Set(sig.offband.map(c => c.h)))
+  const nodes = new Set()
+  for (const l of sig.dirty) if (!l.startsWith('??')) for (const p of porcelainPaths(l).filter(sig.inAreas)) { const o = idx.now.get(p); if (o) nodes.add(o) }
+  for (const c of sig.offband) for (const p of c.files.filter(sig.inAreas)) { const o = idx.at.get(c.h)?.get(p); if (o) nodes.add(o) }
+  return { nodes, broken: null }
 }
 
 // The hotfix lane's ledger (v0.29.0): `hotfix: …` commits that no `align <sha>: …` commit
@@ -207,20 +192,15 @@ export function freshSignals (P) {
 export function hotfixState (P) {
   const rs = repoState(P.root)
   if (rs !== 'repo') return { owed: [], broken: rs === 'broken' ? `git did not answer (${gitFailure()})` : null }
-  let all = log(P.root)
-  if (all === null) return { owed: [], broken: 'git log failed' }
-  if (!all.some(c => HOTFIX_COMMIT.test(c.s))) return { owed: [], broken: null }
+  const any = log(P.root)
+  if (any === null) return { owed: [], broken: 'git log failed' }
+  if (!any.some(c => HOTFIX_COMMIT.test(c.s))) return { owed: [], broken: null }
   const list = args => { const r = git(P.root, args); return r.ok ? new Set(r.out.split('\n').filter(Boolean)) : null }
-  // Nested in a larger repository, this project's history is the commits touching its own
-  // subtree — the hotfix, the align naming it and the plan reconciling it alike: a
-  // neighbour project's plan or align must not close this one's debt (cold review 2026-11-08).
-  const pfx = showPrefix(P.root)
-  if (pfx === null) return { owed: [], broken: 'git rev-parse --show-prefix failed' }
-  if (pfx !== '') {
-    const ours = nestedCommits(P, pfx)
-    if (ours === null) return { owed: [], broken: 'git log --name-only failed (git >= 2.31 required)' }
-    all = all.filter(c => ours.has(c.h))
-  }
+  // This project's history (projectLog) — the hotfix, the align naming it and the plan
+  // reconciling it alike: a neighbour project's plan or align must not close this one's debt
+  // (cold review 2026-11-08).
+  const all = projectLog(P)
+  if (all === null) return { owed: [], broken: 'git log failed (git >= 2.31 required)' }
   const aligned = alignedBy(all)
   const hot = all.filter(c => HOTFIX_COMMIT.test(c.s) && !aligned(c.h))
   if (!hot.length) return { owed: [], broken: null }
@@ -241,21 +221,54 @@ export function hotfixState (P) {
 // the record that it did. Before this, a list the person had just chosen to keep parked sent
 // `next` straight back to plan: "keep it all for later" came back as the same questions four
 // minutes on, and a request kept for later as the same question at every plan. Returns that
-// plan's anchor when nothing parked has moved since — the issues, the legacy backlog files and the gate records
-// (where followups live), committed or not; null when there is no plan yet, something moved,
-// or git cannot tell, which routes to plan as before.
-export function planSaw (P) {
+// plan's anchor when nothing it held has been TOUCHED since (by any commit after it, or an
+// uncommitted edit), null when there is no plan yet, something was, or git cannot tell:
+//  · an issue touched since that can open a milestone now (closed and reopened, lowered and
+//    raised again: the net difference against the plan can be nothing — touched is the test);
+//    a new low or medium note, a package's own records or a retro never re-ask;
+//  · a planned node in no package (`unpackaged`, its ids), once any package file or its own
+//    Task was touched since — a milestone ran, or a drop handed it back. A plan that keeps a
+//    later stage's nodes for later holds them until then;
+//  · a legacy backlog file or a legacy node record (where followups live).
+export function planSaw (P, unpackaged = []) {
   if (repoState(P.root) !== 'repo') return null
-  const all = log(P.root)
+  // THIS project's newest plan: a sibling project's `plan #N:` ruled on its own parked work,
+  // and read here it passed this project's untouched backlog as already decided (F5 class).
+  const all = projectLog(P)
   if (all === null) return null
   const plan = all.find(c => PLAN_COMMIT.test(c.s))
   if (plan === undefined) return null
-  const paths = [P.reviewDir, P.issuesDir, P.findingsPath, P.restructuringPath, P.requestsPath]
-    .map(p => `:(literal)${p.slice(P.root.length + 1)}`)
-  const moved = git(P.root, ['log', '-1', '--format=%H', `${plan.h}..HEAD`, '--', ...paths])
+  const rel = p => p.slice(P.root.length + 1)
+  // The legacy backlog files and the legacy node records (where followups live): any move re-asks.
+  const legacy = [P.findingsPath, P.restructuringPath, P.requestsPath].map(p => `:(literal)${rel(p)}`)
+    .concat(`:(glob)${rel(P.reviewDir)}/TASK-*.yaml`)
+  // History is read whole: `--full-history` (a path filter otherwise simplifies away a branch
+  // that ends where it began — closed and reopened), a merge's own diff against its first
+  // parent (a merge shows none by default), both sides of a rename — the touched() rule.
+  const HIST = ['--full-history', '--diff-merges=first-parent', '--no-renames']
+  const moved = git(P.root, ['log', '-1', '--format=%H', ...HIST, `${plan.h}..HEAD`, '--', ...legacy])
   if (!moved.ok || moved.out.trim() !== '') return null
-  const dirty = git(P.root, ['status', '--porcelain', '--untracked-files=all', '--', ...paths])
+  const dirty = git(P.root, ['status', '--porcelain', '--untracked-files=all', '--', ...legacy])
   if (!dirty.ok || dirty.out.trim() !== '') return null
+  // Every path under the issues, packages and tasks dirs touched since the plan: in a commit
+  // after it, changed in the working tree, or new and untracked (all relative to the project).
+  const watched = [P.issuesDir, P.packagesDir, P.tasksDir].map(p => `:(literal)${rel(p)}`)
+  // -z keeps a non-ASCII path unquoted.
+  const runs = [
+    git(P.root, ['log', '--format=', '--name-only', '-z', '--relative', ...HIST, `${plan.h}..HEAD`, '--', ...watched]),
+    git(P.root, ['diff', '--name-only', '-z', '--relative', '--no-renames', 'HEAD', '--', ...watched]),
+    git(P.root, ['ls-files', '-z', '--others', '--exclude-standard', '--', ...watched])
+  ]
+  if (runs.some(r => !r.ok)) return null
+  const touched = new Set(runs.flatMap(r => r.out.split(/[\0\n]/)).map(s => s.trim()).filter(Boolean).map(f => `${P.root}/${f}`))
+  const under = (dir, f) => f.startsWith(dir.endsWith('/') ? dir : `${dir}/`)
+  for (const f of touched) {
+    if (!under(P.issuesDir, f) || !/\/ISSUE-[0-9]+\.md$/.test(f) || P.read(f) === null) continue
+    if (P.issueOpens(P.issueOf(f))) return null
+  }
+  // A package is a WP-N.md (packages.mjs reads nothing else); another file there is a note.
+  if (unpackaged.length && [...touched].some(f => (under(P.packagesDir, f) && /\/WP-[0-9]+\.md$/.test(f)) ||
+      unpackaged.some(t => f === `${P.tasksDir.replace(/\/$/, '')}/${t}.md`))) return null
   return `${plan.s.match(/^plan #[0-9]+/)[0]} ${plan.h.slice(0, 7)}`
 }
 

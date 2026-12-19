@@ -1,10 +1,10 @@
 // retro — the milestone's closing look (v0.16.0).
 //
-// Node-scoped gates structurally cannot see a defect COMPOSED across nodes: the
+// Package-scoped gates structurally cannot see a defect COMPOSED across packages: the
 // launcher's startup-timeout dead-end (M1) had every ingredient recorded in three
 // different Tasks and was found only by an out-of-band whole-tree review after all
-// gates were green. The retro institutionalizes that look: when every node is done,
-// ONE cross-node pass runs before the next plan — measured numbers first, then cold
+// gates were green. The retro institutionalizes that look: when every package is closed,
+// ONE cross-package pass runs before the next plan — measured numbers first, then cold
 // lenses that deliberately read across contract seams.
 //
 // This command is the deterministic floor of that step: it answers whether a retro
@@ -13,19 +13,18 @@
 // after the newest retro record's anchor (or since GroveSpec arrived, when no record
 // exists) — the retro's own commit is not TASK-shaped, so a closed retro never owes itself.
 //
-// TERMINATION SAFETY: a retro's cold lenses never reopen a node and never block `done` — a
+// TERMINATION SAFETY: a retro's cold lenses never open work and never block a close — a
 // capable reviewer asked again always returns something, so a closing review that
 // could veto completion is a completion that never comes. Their must-fix findings are
-// recorded as issues (grovespec issue add --source retro), which already
+// recorded as issues (grovespec issue add --source retro --severity high|critical), which already
 // route the terminal to plan — the milestone stays closed; the NEXT milestone gains a reason
 // to open. The one exception is the close run (v0.29.0, user decision 2026-11-08): the
 // milestone's whole suite and its direct run, once, before the lenses — a run fails the
-// same way every time it is asked, so a failure there reopens the node it points at and
-// a fix clears it, which no reviewer's "something" can be made to do.
+// same way every time it is asked, so a failure there becomes a one-work package that fixes
+// it, which no reviewer's "something" can be made to do.
 import { readdirSync } from 'node:fs'
-import { git, repoState, shallowState, showPrefix, log, TASK_COMMIT, SKILL_COMMIT, gitFailure } from './git.mjs'
-import { freshSignals, nestedCommits } from './cmd-fresh.mjs'
-import { readWaits } from './cmd-wait.mjs'
+import { git, repoState, shallowState, projectLog, TASK_COMMIT, SKILL_COMMIT, gitFailure } from './git.mjs'
+import { freshSignals } from './cmd-fresh.mjs'
 import { closeRun, milestoneCommand } from './cmd-test.mjs'
 import { packageState } from './packages.mjs'
 import { packageModels, acOf } from './cmd-package.mjs'
@@ -58,23 +57,14 @@ export function retroOwed (P) {
   if (rs !== 'repo') return { owed: false, n: 0, anchor: null, broken: rs === 'broken' ? 'git did not answer' : null }
   const last = latestRetro(P)
   if (last.path !== null && last.anchor === null) return { owed: false, n: last.n, anchor: null, broken: `${last.path} has no readable anchor: line — the owed-state is unknowable until it is repaired` }
-  const all = log(P.root)
-  if (all === null) return { owed: false, n: last.n, anchor: last.anchor, broken: 'git log failed' }
-  let commits = all
   // A project nested in a larger repository sees the OUTER repo's history too — an
   // unrelated outer `TASK-77:` commit read as this project's work and made a debt
-  // no retro could ever clear (external review 2026-09-25, F4). Nested, the milestone
-  // is only the commits touching the project's own subtree — by each commit's own change,
-  // a merge's against its first parent (a pathspec walk dropped `--no-ff` merges —
-  // cmd-fresh nestedCommits). Stated limit, same as fresh's: an empty commit inside a
-  // nested project touches nothing there and goes uncounted.
-  const pfx = showPrefix(P.root)
-  if (pfx === null) return { owed: false, n: last.n, anchor: last.anchor, broken: 'git rev-parse --show-prefix failed' }
-  if (pfx !== '') {
-    const ours = nestedCommits(P, pfx)
-    if (ours === null) return { owed: false, n: last.n, anchor: last.anchor, broken: 'git log --name-only failed (git >= 2.31 required)' }
-    commits = commits.filter(c => ours.has(c.h))
-  }
+  // no retro could ever clear (external review 2026-09-25, F4). The milestone is this
+  // project's commits only (git.mjs projectLog — nested, those whose own change touches the
+  // subtree, a merge's against its first parent). Stated limit, same as fresh's: an empty
+  // commit inside a nested project touches nothing there and goes uncounted.
+  let commits = projectLog(P)
+  if (commits === null) return { owed: false, n: last.n, anchor: last.anchor, broken: 'git log failed' }
   let adopted = null
   if (last.anchor !== null) {
     const r = git(P.root, ['rev-list', `${last.anchor}..HEAD`])
@@ -125,30 +115,28 @@ export function cmdRetro (P) {
     const t = P.read(f) ?? ''
     if (/^status:\s*escalated\s*$/m.test(t)) escalated.push(f.slice(P.root.length + 1))
   }
-  const waits = readWaits(P)
-  const bare = v => String(v ?? '').replace(/^(['"])(.*)\1$/, '$2').trim()
-  const liveWaits = Array.isArray(waits?.entries) ? waits.entries.filter(e => bare(e.resolved) === '').length : 0
-  const unratified = P.treeIds().filter(t => P.unratified(t).length)
+  const unratified = packageState(P).packages.filter(p => P.unratified(p.id)).map(p => p.id)
   const sig = freshSignals(P)
   const freshLine = sig.broken !== null ? `unreadable (${sig.broken})` : `${sig.dirty.length} uncommitted · ${sig.offband.length} out-of-band commit(s)`
 
   say(`retro: owed — TASK- work landed since ${o.anchor !== null ? `retro-${o.n} (anchor ${o.anchor.slice(0, 7)})` : o.adopted !== null ? `GroveSpec arrived (${o.adopted.slice(0, 7)} — no retro yet)` : 'the beginning (no retro yet)'}`)
   say(`the milestone, measured:`)
-  say(`  nodes worked: ${perNode.size} — ${[...perNode.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}(${v})`).join(' · ')}`)
-  // The work packages this milestone built (v0.30.0): what each held against its model's
-  // budget — the retro's own material for proposing the next budgets (grovespec-retro §1).
+  say(`  nodes changed: ${perNode.size} — ${[...perNode.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}(${v})`).join(' · ')}`)
+  // The packages this milestone built: what each held against its model's budget — the
+  // retro's own material for proposing the next budgets (grovespec-retro §1).
   const pst = packageState(P)
   if (pst.problems.length) say(`  packages: unreadable — ${pst.problems[0]}`)
   else {
     const models = packageModels(P)
     for (const p of pst.packages.filter(x => x.nodes.some(t => perNode.has(t)))) {
       const commits = p.nodes.reduce((n, t) => n + (perNode.get(t) ?? 0), 0)
-      say(`  ${p.id} (${p.model}): ${p.nodes.join(' · ')} — ${acOf(P, p.nodes)} AC items of ${models.get(p.model) ?? '?'} · ${commits} TASK commit(s)${p.dropped !== '' ? ' · dropped' : ''}`)
+      const rounds = P.reviewStatus(P.reviewYamlPath(p.id)) === '' ? '' : ` · review rounds ${P.read(P.reviewYamlPath(p.id)).match(/^round:\s*([0-9]+)/m)?.[1] ?? '?'}`
+      say(`  ${p.id} ${p.status} (${p.stage} · ${p.model}): ${p.nodes.join(' · ')} — ${acOf(P, p.nodes)} AC items of ${models.get(p.model) ?? '?'} · ${commits} TASK commit(s)${rounds}`)
     }
   }
   say(`  commits: ${o.work.length} TASK cycle · ${steps} gate/step — ${o.work.length + steps} of ${o.inMilestone.length} total in the milestone`)
   say(`  escalated cycles: ${escalated.length}${escalated.length ? ' — ' + escalated.join(' · ') : ''}`)
-  say(`  live waits: ${liveWaits} · machine-approved awaiting ratify: ${unratified.length}${unratified.length ? ` (${unratified.join(', ')})` : ''}`)
+  say(`  machine-approved awaiting ratify: ${unratified.length}${unratified.length ? ` (${unratified.join(', ')})` : ''}`)
   say(`  fresh debt: ${freshLine}`)
   // The close run (header above) counts only on the code the milestone closes on — HEAD.
   const cr = closeRun(P)
@@ -160,8 +148,8 @@ export function cmdRetro (P) {
   else if (!onHead) say(`  close run: not yet on this HEAD — grovespec test milestone${cr !== null ? ` (the last one ran on ${cr.commit === '' ? 'no commit' : cr.commit.slice(0, 7)})` : ''}`)
   else say(`  close run: ${cr.exit === 0 ? 'passed' : `FAILED (exit ${cr.exit})`} on HEAD ${cr.commit.slice(0, 7)}`)
   if (unset || (onHead && cr.exit === 0)) say(`next record: ${record} — grovespec-retro writes it (anchor = the HEAD its commit lands on top of)`)
-  else if (onHead) say(`next record: none while the close run fails — reopen the node it points at and commit as retro #${o.n + 1}: close run failed — … (grovespec-retro §2)`)
+  else if (onHead) say(`next record: none while the close run fails — put its fix in a package (grovespec package add) and commit as retro #${o.n + 1}: close run failed — … (grovespec-retro §2)`)
   else say('next record: none yet — the close run passes on HEAD first (grovespec-retro §2)')
-  say('→ the close run comes first, and its failure reopens the node it points at; the cold lenses never reopen a node — their must-fix findings become issues (grovespec issue add --source retro) for the next plan.')
+  say('→ the close run comes first, and its failure becomes a package that fixes it; the cold lenses never open work — their must-fix findings become issues (grovespec issue add --source retro --severity high|critical) for the next plan.')
   return 1
 }
