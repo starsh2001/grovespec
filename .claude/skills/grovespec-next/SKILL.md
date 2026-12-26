@@ -10,7 +10,7 @@ Runs **one** step — the one that is due — and stops. You don't have to know 
 > **Language: read it first.** Read `language:` from `.grovespec/config.yaml` (or `node .grovespec/bin/grovespec.mjs lang`) and write **every** reply in that language. These files are English; your output is not.
 
 ## What it is
-A driver over the step skills, and nothing more: **it carries no rules of its own** — each step's rules live in its skill. One step per invocation is what keeps each session bounded (WORKFLOW §5): a package's build, its review and its fix are separate sessions.
+A driver over the step skills, and nothing more: **it carries no rules of its own** — each step's rules live in its skill. One step per invocation is what keeps each session bounded (WORKFLOW §5): a package's build and its review share one session (the reviewers are cold subagents); its fix is a new one.
 
 ## What stops the loop: a decision, never a stage
 The rule and the shape of the ask are `FORMATS.md` "The step report" (*A decision, not a stage*): the person is stopped only where a decision is genuinely theirs, asked as **the issue · the options · each option's impact · the recommended one**. A gate that came out clean inside the agreed requirements is not a decision: its verdict is recorded and the build goes on.
@@ -42,7 +42,7 @@ Say the mode when you call a step skill: **ask** — put each decision of the ti
 | `next: tree → grovespec-plan (the decomposition gate)` | `grovespec-plan` §Tree gate |
 | `next: tree → grovespec-init (the survey fidelity gate)` | `grovespec-init` §Fidelity gate |
 | `next: align — …` | `grovespec-revise` §C on the hotfix commits it names |
-| `next: WP-N start → grovespec-package (model: m)` | `grovespec-package` §1 — the scope gate, then the build |
+| `next: WP-N start → grovespec-package (model: m)` | `grovespec-package` §1 · §1a — the scope gate and the behavior gate, then the build |
 | `next: WP-N build → grovespec-package (model: m)` | `grovespec-package` §2 |
 | `next: WP-N review → grovespec-review` | `grovespec-review` |
 | `next: WP-N fix → grovespec-fix` | `grovespec-fix` |
@@ -69,6 +69,8 @@ Then the last line — **read it off the `grovespec next` you just ran**:
 |---|---|
 | `nothing runnable — …` · `nothing decidable — …` | exactly `NOTHING_TO_WORK — <the reason it gave>` |
 | any `next: …` | **no final line** — end with that `next: …` so the loop keeps going |
+
+A `nothing runnable` line that offers a version (`— a version when you are ready: grovespec-release …`) is passed on to the person as an option. Never start it from here: a version is the person's to start.
 
 One exception: **a decision you put to the user is still unanswered when your turn ends** (asked in your closing because the host has no question tool). Then close with `NOTHING_TO_WORK — waiting on you: <the issue>`. A question asked through the host's question tool never ends on the token.
 

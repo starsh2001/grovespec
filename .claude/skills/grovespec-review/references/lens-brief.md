@@ -11,10 +11,10 @@ mechanism, a child-owned edge, or an explicitly deferred detail is NOT a flaw.
 
 Target: {result = the package's diff | tree = the whole tree}
 Criteria: {result → the members' AC + Contract + the test results + the brief's invariants ;
-  tree decomposition → the brief + the ref records + every Task's refs ; tree fidelity → THE CODE}
+  tree decomposition → the brief + the ref records + every spec's refs ; tree fidelity → THE CODE}
 You may read: {result → only the package's changed files + the members' AC·Contract + the test
   results + the brief's ### Invariants ; tree decomposition → the tree with refs + brief + ref
-  records ; tree fidelity → the tree + mapped Tasks + the code + the survey's issues}
+  records ; tree fidelity → the tree + mapped specs + the code + the survey's issues}
 (Windows PowerShell 5.1 reads files as the ANSI code page — use the host's file-read tool, or
 Get-Content -Encoding UTF8, or non-ASCII text arrives garbled.)
 Do NOT raise (already settled / out of scope). Each entry settles ONE claim — the area around

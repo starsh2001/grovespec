@@ -44,17 +44,25 @@ Question + options = `interview` payload `[3]` — install the advisory routing 
 **Write:** install or 맡기기 → run **`node .grovespec/bin/grovespec.mjs hooks install`** — the runtime merges the entry into both files (**never edit them by hand**). Each host then gates the new hook on the user's review — Claude Code asks at the next session; Codex runs it only once the project is trusted and the hook is approved in `/hooks`, and says nothing until then, so tell the user. That review is part of the install, not an error. Don't install → run `… hooks remove` too (with nothing registered it changes no hook file; a hook file it cannot read is refused — tell the user and go on). Either command also restores a `.grovespec/.gitignore` the bundle arrived without. **Reconfigure re-asks this** — re-running init is how the hook is toggled.
 
 ## Q6 — Structure profile → `profile` (greenfield only)
-Question + options = `interview` payload `[4]`, in a second call — asked only when there is no code yet. Brownfield and reconfigure ask nothing here: the survey records the layout the code already has (`code-to-tree.md` §7) and `profile` stays empty.
+Question + options = `interview` payload `[4]`, in a second call — asked only when there is no code yet; then `[5]` (사람이 직접 쓰는 것) or `[6]` (개발자가 가져다 쓰는 것) by its answer, in a third call. Brownfield and reconfigure ask nothing here: the survey records the layout the code already has (`code-to-tree.md` §7) and `profile` stays empty. A profile is a recommendation — the person's own layout, or the one an engine or toolchain creates, always wins.
 
-**Write:** 웹 서비스 → `web-service` · 명령줄 도구 → `cli` · 라이브러리 → `library` · 맡기기 → leave `profile: ""` (plan #0 picks it from the brief once explore has run, and says why in one line). A free-form answer ("a game", "a desktop app") → the closest profile, the difference noted for plan #0 to list as a deviation. init writes no structure itself: plan #0 writes `conventions.md` `### Structure` from the profile once the stack is known (`grovespec-plan` `spec-to-tree.md` §5).
+**Write:** 웹 서비스 → `web-service` · 게임 → `game` · 데스크톱 · 네이티브 앱 → `native-app` · 라이브러리 → `library` · SDK → `sdk` · 명령줄 도구 → `cli` · 맡기기 at either step → leave `profile: ""` (plan #0 picks it from the brief once explore has run, and says why in one line). A free-form answer ("a browser extension") → the closest profile, the difference noted for plan #0 to list as a deviation. init writes no structure itself: plan #0 writes `conventions.md` `### Structure` from the profile's `## Structure` once the stack is known (`grovespec-plan` `spec-to-tree.md` §5), covers its `## Start questions` in explore and orders the first milestones by its `## Recommended order`.
+
+## Q7 — Posting work → `publish` (0.33.0)
+Not in the `interview` payload — its options name this repository's remotes and branches. Read `git remote -v` and the current branch first, then ask one question, options built from what you found:
+- **`<remote>/<branch>`에 자동으로 올림 (추천)** — the remote that already exists and the branch work happens on. Before recommending it, ask yourself whether a push there deploys anything (a CI/CD job that ships on push): if it may, recommend a separate branch for posting and say why — a push that deploys is a version, and versions are `grovespec-release`'s.
+- **올릴 명령만 보여 주기** — `post` prints the `git push` and the person runs it.
+- **올리지 않음 (로컬만)** — no remote, or the person keeps the work local.
+
+**Write:** `publish.remote` · `publish.branch` (empty for local only) · `publish.auto` (`true` only for the first option) · `publish.deploys` (`true` when the person says a push there deploys). No remote at all → ask nothing and leave `publish` empty.
 
 ## Not a question — the test command (`review.test`) is auto-detected
 The command that runs the project's tests is **mechanically determined by the stack** (Python → `pytest`, Node → `npm test`/`node --test`, Rust → `cargo test`, a `Makefile` target, …) — so it is **not** put to the human; making someone pick a derivable value is making them do the tool's job. Handle it automatically:
 - **Brownfield** (code already exists) → init **detects** it during per-case prep (read `package.json` `scripts.test` / `pyproject`·pytest config / `Makefile` / `cargo`·`go` layout / etc.) and writes `review.test`. Only if nothing is clearly detectable, leave it empty.
-- **Greenfield** (no stack yet at init) → leave `review.test: ""`; there is nothing to detect, the stack doesn't exist yet. The **first `grovespec-review`** (once code exists) **derives it from the stack**, uses it, and writes it back to config.
+- **Greenfield** (no stack yet at init) → leave `review.test: ""`; there is nothing to detect, the stack doesn't exist yet. The **first package's build** (`grovespec-package` §2b) **derives it from the stack** with its first tests and writes it back to config.
 - **Ask the human only when it genuinely can't be determined** (no clear runner, or several equally-plausible ones) — and then as a *"이게 맞아?"* confirm with a concrete best guess, never a blank "what's your test command?".
 
 ## After the interview
 Write every answer to `.grovespec/config.yaml`.
-- **First-time setup** → continue init (per-case prep → brief → root).
-- **Reconfigure** (a GroveSpec project already exists) → config is now updated; **report what changed and stop** — do not recreate brief/tree/tasks.
+- **First-time setup** → continue init (§3 for existing code, then §4).
+- **Reconfigure** (a GroveSpec project already exists) → config is now updated; **report what changed and stop** — do not recreate brief/tree/specs.

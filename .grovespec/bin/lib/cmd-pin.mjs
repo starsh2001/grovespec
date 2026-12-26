@@ -25,7 +25,7 @@ const hasTop = (text, key) => splitLines(text).some(line => new RegExp(`^${key}[
 
 // The tree digest covers the parsed STRUCTURE (id + parent per node), not the file's
 // bytes — indentation style and comments don't invalidate an approval; a moved, added
-// or removed node does. Names/roles live in Task files and may change without this.
+// or removed node does. Names/roles live in spec files and may change without this.
 export function treeDigest (treeText) {
   const canon = treeRows(treeText).map(r => `${r.tid}\t${r.parent}`).join('\n')
   return createHash('sha256').update(canon, 'utf8').digest('hex')
@@ -109,7 +109,7 @@ export function cmdPin (P, n) {
           say(`already pinned: decided legacy tree/source-scope seal ${digest.slice(0, 12)}… + ${scopeDigest.slice(0, 12)}… — tree evidence remains absent; no evidence was backfilled or rewritten`)
           return 0
         }
-        say('tree: a pending legacy seal has no tree evidence for the reviewed brief/Tasks/code — it cannot be backfilled under the old verdict; restart the tree verify cycle')
+        say('tree: a pending legacy seal has no tree evidence for the reviewed brief/specs/code — it cannot be backfilled under the old verdict; restart the tree verify cycle')
         return 2
       }
       if (hasTreeSeal && !hasScopeSeal && !hasEvidenceMode && !hasEvidenceSeal && oldTreeSeal === digest) {

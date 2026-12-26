@@ -1,16 +1,17 @@
 ---
-id: TASK-5
+id: SPEC-5
 name: "report command"
 role: feature
-status: done
+status: built
 origin: mapped
-blocked_by: [TASK-2]
+refs: []
+blocked_by: [SPEC-2]
 tdd: false
 tdd_skip_reason: "existing code, documented after the fact (brownfield); tests to follow"
 
 ---
 
-# TASK-5 · report command
+# SPEC-5 · report command
 
 > Adds the expenses up by category and prints a total.
 
@@ -28,7 +29,7 @@ Sums expenses by category and prints a total. Reads everything from storage, add
   - Empty data prints just the separator and a `0` total — it doesn't crash.
 - Responsibility: storage reads; report aggregates and displays.
 
-(Consumes storage — `blocked_by: [TASK-2]`.)
+(Consumes storage — `blocked_by: [SPEC-2]`.)
 
 ## AC
 - sums `amount` per category
@@ -37,8 +38,5 @@ Sums expenses by category and prints a total. Reads everything from storage, add
 - empty data → safe `0` total
 - (gap) a record missing `category`/`amount` raises KeyError — undefined (storage assumed to guarantee the shape)
 
-## Subtasks
-- [x] sum by category → sort → print → total (report.py)
-
 ## Change Log
-- 2026-06-04 — initial node. Froze "category ascending" + grand-total definition. blocked_by storage (TASK-2).
+- [changelog/SPEC-5.md](changelog/SPEC-5.md)

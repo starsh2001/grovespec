@@ -6,7 +6,8 @@
 // A REPORT, not a gate: a human may hot-fix deliberately; the answer is grovespec-revise
 // (reconcile spec ↔ code), so validate stays green and this command surfaces the list.
 // Exit 1 when signals exist (CI can watch it); the skills surface it, never block on it.
-import { git, porcelainPaths, repoState, shallowState, log, projectLog, historyFiles, mergeHashes, TASK_COMMIT, SKILL_COMMIT, HOTFIX_COMMIT, alignedBy, gitFailure } from './git.mjs'
+import { git, porcelainPaths, repoState, shallowState, log, projectLog, historyFiles, mergeHashes, NODE_COMMIT, SKILL_COMMIT, HOTFIX_COMMIT, alignedBy, gitFailure } from './git.mjs'
+import { commitNode } from './core.mjs'
 
 const say = s => process.stdout.write(s + '\n')
 const PLAN_COMMIT = /^plan #[0-9]+: /
@@ -23,20 +24,20 @@ const PLAN_COMMIT = /^plan #[0-9]+: /
 // historyFiles (every commit with its files, one git call) and projectLog (this project's
 // commits, nested or not) live in git.mjs — every reader of commit subjects shares them.
 
-// Owner = the most recent `TASK-N:` cycle commit touching the file — now, or (for a
+// Owner = the most recent `SPEC-N:` cycle commit touching the file — now, or (for a
 // graded commit) just before that commit landed. `wanted` names the commits whose
 // before-owners are needed.
 function ownerIndex (hist, wanted) {
   const now = new Map(); const at = new Map()
   for (const c of hist) {
     if (wanted.has(c.h)) at.set(c.h, new Map(c.files.map(f => [f, now.get(f) ?? null])))
-    const m = c.s.match(/^(TASK-\d+): /)
-    if (m) for (const f of c.files) now.set(f, m[1])
+    const m = commitNode(c.s)
+    if (m) for (const f of c.files) now.set(f, m)
   }
   return { now, at }
 }
 
-// Backticked identifier-shaped names from the Task's Contract section — the
+// Backticked identifier-shaped names from the spec's Contract section — the
 // observable surface a consumer relies on.
 export function contractIdents (taskText) {
   const m = taskText.match(/^## Contract$([\s\S]*?)(?=^## )/m)
@@ -61,10 +62,10 @@ const changedOnly = patch => patch === null ? null : patch.split('\n').filter(l 
 function gradeLines (P, ownerToo) {
   const lines = []
   for (const [owner, text] of ownerToo) {
-    if (owner === null) { lines.push('    → unowned yet (no TASK- history) — a plan/revise gives it an owner'); continue }
+    if (owner === null) { lines.push('    → unowned yet (no SPEC- history) — a plan/revise gives it an owner'); continue }
     let task = null
-    try { task = P.read(P.taskPath(owner)) } catch { task = null }
-    if (task === null) { lines.push(`    → ${owner} (its Task file is gone) — treat as contract-touching`); continue }
+    try { task = P.read(P.specPath(owner)) } catch { task = null }
+    if (task === null) { lines.push(`    → ${owner} (its spec file is gone) — treat as contract-touching`); continue }
     const name = P.nameOf(owner)
     const hit = text === null ? '?' : (contractIdents(task).find(id => text.includes(id)) ?? null)
     if (hit === null) lines.push(`    → ${owner} (${name}): inside the contract — can wait for a later cleanup batch`)
@@ -88,7 +89,10 @@ export function freshSignals (P) {
 
   if (P.pathProblems.length) return { dirty: [], offband: [], adoption: null, repo: true, nested: false, areas: [], broken: 'config paths are unresolvable (run grovespec validate)' }
   const own = P.ownPaths()
-  const outsideOwn = g => g !== '' && !own.some(o => g === o || g.startsWith(`${o}/`))
+  // A node file under its name before `migrate specs` (TASK-N.md, and its changelog/TASK-N.md)
+  // is the ledger too: that directory was paths.tasks, renamed since, so no owned path names it —
+  // and every commit that touched it read as a hand edit of the product.
+  const outsideOwn = g => g !== '' && !own.some(o => g === o || g.startsWith(`${o}/`)) && !/(?:^|\/)TASK-[0-9]+\.md$/.test(g)
   const areas = ['the project outside GroveSpec\'s own files']
 
   // git reports paths relative to the REPO root; a project nested deeper (a monorepo
@@ -106,22 +110,22 @@ export function freshSignals (P) {
   const dirty = st.out.split('\n').filter(Boolean).filter(l => porcelainPaths(l).some(inAreas))
 
   // Committed history is classified only at the toplevel. Nested, the outer repo's
-  // ordinary life (none of its commits TASK-prefixed) would all read as this project's
+  // ordinary life (none of its commits SPEC-prefixed) would all read as this project's
   // signals — and a project checked into a bigger repo would see its `next` change as
   // that repo's history grows. Nested projects keep the uncommitted signals above.
   if (nested) return { dirty, offband: [], adoption: null, repo: true, areas, nested, outsideOwn, inAreas, broken: null }
 
-  // The adoption anchor — where history stops being baseline and starts owing TASK-
+  // The adoption anchor — where history stops being baseline and starts owing SPEC-
   // attribution. Primary: the commit that first brings `.grovespec` in (survives squash
-  // merges and hand adoption, where no TASK- prefix exists; brownfield code predates it,
-  // so the mapped baseline stays exempt). Fallback: the first TASK- commit (a repo that
+  // merges and hand adoption, where no SPEC- prefix exists; brownfield code predates it,
+  // so the mapped baseline stays exempt). Fallback: the first SPEC- commit (a repo that
   // never committed `.grovespec` — e.g. it is ignored — still gets an anchor).
   // (Toplevel only, from here on — where every commit is the project's, log() IS projectLog.)
   const all = log(P.root)
   if (all === null) return { dirty, offband: [], adoption: null, repo: true, areas, nested, broken: 'git log failed' }
   const gs = all.length ? git(P.root, ['rev-list', '--reverse', 'HEAD', '--', '.grovespec']) : { ok: true, out: '' }
   if (!gs.ok) return { dirty, offband: [], adoption: null, repo: true, areas, nested, broken: 'git rev-list failed' }
-  const taskCommits = all.filter(c => TASK_COMMIT.test(c.s))
+  const taskCommits = all.filter(c => NODE_COMMIT.test(c.s))
   const gsFirst = gs.out.split('\n').filter(Boolean)[0] ?? null
   const adoption = gsFirst ?? (taskCommits.length ? taskCommits[taskCommits.length - 1].h : null)
   const offband = []
@@ -144,20 +148,20 @@ export function freshSignals (P) {
     const anchor = plan !== null ? `${plan.s.match(/^plan #[0-9]+/)[0]} ${plan.h.slice(0, 7)}` : `adoption ${adoption.slice(0, 7)}`
     // Merge commits are not classified: their content arrived via the branch's own
     // commits, which this very loop already answers for — counting the merge again
-    // reported TASK-attributed work as out-of-band. (A conflict resolution's own
+    // reported SPEC-attributed work as out-of-band. (A conflict resolution's own
     // hand-content is invisible here — a stated limit, same as the nested case.)
     const merges = mergeHashes(P.root)
     if (merges === null) return { dirty, offband: [], adoption, repo: true, areas, nested, broken: 'git rev-list --merges failed' }
     const hist = historyFiles(P)
     if (hist === null) return { dirty, offband: [], adoption, repo: true, areas, nested, broken: 'git log --name-only failed (git >= 2.31 required)' }
     const filesOf = new Map(hist.map(c => [c.h, c.files]))
-    // Attribution is by the documented commit grammar, both shapes: the `TASK-N:`
+    // Attribution is by the documented commit grammar, both shapes: the `SPEC-N:`
     // cycle anchor AND the skills' step/gate/decision shapes (SKILL_COMMIT) — a
-    // `review TASK-N:` commit is the skills' own writing, not a hand edit. A `hotfix:`
+    // `review SPEC-N:` commit is the skills' own writing, not a hand edit. A `hotfix:`
     // commit stays a signal until an `align` commit names it (hotfixState below).
     const aligned = alignedBy(all)
     for (const c of all) {
-      if (!after.has(c.h) || merges.has(c.h) || TASK_COMMIT.test(c.s) || SKILL_COMMIT.test(c.s) || (HOTFIX_COMMIT.test(c.s) && aligned(c.h))) continue
+      if (!after.has(c.h) || merges.has(c.h) || NODE_COMMIT.test(c.s) || SKILL_COMMIT.test(c.s) || (HOTFIX_COMMIT.test(c.s) && aligned(c.h))) continue
       if ((filesOf.get(c.h) ?? []).some(inAreas)) offband.push({ ...c, files: filesOf.get(c.h) })
     }
     return { dirty, offband, adoption, anchor, planned: plan !== null, repo: true, areas, nested, outsideOwn, inAreas, hist, broken: null }
@@ -206,7 +210,7 @@ export function hotfixState (P) {
   if (!hot.length) return { owed: [], broken: null }
   const gs = git(P.root, ['rev-list', '--reverse', 'HEAD', '--', '.grovespec'])
   if (!gs.ok) return { owed: [], broken: 'git rev-list failed' }
-  const tasks = all.filter(c => TASK_COMMIT.test(c.s))
+  const tasks = all.filter(c => NODE_COMMIT.test(c.s))
   const adoption = gs.out.split('\n').find(Boolean) ?? (tasks.length ? tasks[tasks.length - 1].h : null)
   if (adoption === null) return { owed: [], broken: null }
   let window = list(['rev-list', `${adoption}..HEAD`])
@@ -227,7 +231,7 @@ export function hotfixState (P) {
 //    raised again: the net difference against the plan can be nothing — touched is the test);
 //    a new low or medium note, a package's own records or a retro never re-ask;
 //  · a planned node in no package (`unpackaged`, its ids), once any package file or its own
-//    Task was touched since — a milestone ran, or a drop handed it back. A plan that keeps a
+//    spec was touched since — a milestone ran, or a drop handed it back. A plan that keeps a
 //    later stage's nodes for later holds them until then;
 //  · a legacy backlog file or a legacy node record (where followups live).
 export function planSaw (P, unpackaged = []) {
@@ -241,7 +245,7 @@ export function planSaw (P, unpackaged = []) {
   const rel = p => p.slice(P.root.length + 1)
   // The legacy backlog files and the legacy node records (where followups live): any move re-asks.
   const legacy = [P.findingsPath, P.restructuringPath, P.requestsPath].map(p => `:(literal)${rel(p)}`)
-    .concat(`:(glob)${rel(P.reviewDir)}/TASK-*.yaml`)
+    .concat(`:(glob)${rel(P.reviewDir)}/SPEC-*.yaml`, `:(glob)${rel(P.reviewDir)}/TASK-*.yaml`)
   // History is read whole: `--full-history` (a path filter otherwise simplifies away a branch
   // that ends where it began — closed and reopened), a merge's own diff against its first
   // parent (a merge shows none by default), both sides of a rename — the touched() rule.
@@ -252,7 +256,7 @@ export function planSaw (P, unpackaged = []) {
   if (!dirty.ok || dirty.out.trim() !== '') return null
   // Every path under the issues, packages and tasks dirs touched since the plan: in a commit
   // after it, changed in the working tree, or new and untracked (all relative to the project).
-  const watched = [P.issuesDir, P.packagesDir, P.tasksDir].map(p => `:(literal)${rel(p)}`)
+  const watched = [P.issuesDir, P.packagesDir, P.specsDir].map(p => `:(literal)${rel(p)}`)
   // -z keeps a non-ASCII path unquoted.
   const runs = [
     git(P.root, ['log', '--format=', '--name-only', '-z', '--relative', ...HIST, `${plan.h}..HEAD`, '--', ...watched]),
@@ -268,7 +272,7 @@ export function planSaw (P, unpackaged = []) {
   }
   // A package is a WP-N.md (packages.mjs reads nothing else); another file there is a note.
   if (unpackaged.length && [...touched].some(f => (under(P.packagesDir, f) && /\/WP-[0-9]+\.md$/.test(f)) ||
-      unpackaged.some(t => f === `${P.tasksDir.replace(/\/$/, '')}/${t}.md`))) return null
+      unpackaged.some(t => f === `${P.specsDir.replace(/\/$/, '')}/${t}.md`))) return null
   return `${plan.s.match(/^plan #[0-9]+/)[0]} ${plan.h.slice(0, 7)}`
 }
 
@@ -280,7 +284,7 @@ export function cmdFresh (P) {
 
   if (dirty.length === 0 && offband.length === 0) {
     if (nested) say('fresh: clean — uncommitted only (nested in a larger repository; committed history is not classified here)')
-    else say(`fresh: clean — every change to the project${planned ? ` since ${anchor} (the plan reconciled what came before)` : ''} went through the skills' commits (GroveSpec's own files and the agent hosts' aside)${adoption === null ? ' (no adoption anchor yet — no committed .grovespec, no TASK- commit)' : ''}`)
+    else say(`fresh: clean — every change to the project${planned ? ` since ${anchor} (the plan reconciled what came before)` : ''} went through the skills' commits (GroveSpec's own files and the agent hosts' aside)${adoption === null ? ' (no adoption anchor yet — no committed .grovespec, no SPEC- commit)' : ''}`)
     return 0
   }
   say('fresh: out-of-band signals — changes to the project that did not go through the skills')

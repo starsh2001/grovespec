@@ -12,7 +12,7 @@
 - **Ask → wait → build.** Turn-taking, not a monologue. "Yes, and…" their answer — extend it, don't replace it.
 - **Diverge before you judge.** While generating, welcome the weird and the many; defer critique. Narrowing is a *separate, later* pass — don't kill an idea as it's born.
 - **Follow the heat.** If a thread flags, go deeper ("tell me more") or switch the move. Chase what has energy.
-- **Then converge to the brief.** When wants are surfacing, group them and land the lean brief (Direction · Scope · Risks). That — not a brainstorming report — is explore's only output.
+- **Then converge to the brief.** When wants are surfacing, group them and land the lean brief (Direction · Scope · Risks). That — not a brainstorming report — is what explore lands, beside the intent record.
 
 ## Moves (reach for one when stuck)
 - **Why-ladder** — ask "why" *past* the first answer, one at a time, until the real motive shows (to relax? to win? to improve? to show off?). The motive reshapes the product more than any feature.
@@ -22,6 +22,6 @@
 - **Their eyes** — name ONE concrete user ("someone solving 5 minutes on the commute"); ask what *they'd* want here that hasn't been said yet.
 
 ## Not from BMAD (deliberately dropped)
-Session clocks · "100 ideas in 60 minutes" · technique-selection menus (that's the questionnaire explore rejects) · the brainstorming-report template. explore's deliverable is the lean brief — nothing else.
+Session clocks · "100 ideas in 60 minutes" · technique-selection menus (that's the questionnaire explore rejects) · the brainstorming-report template. explore's deliverables are the intent record and the lean brief — nothing else.
 
 *(Influence: BMAD-METHOD's analyst brainstorming, distilled to its facilitation core.)*

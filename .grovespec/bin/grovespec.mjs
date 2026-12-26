@@ -3,7 +3,7 @@
 //   validate   format + graph coherence + the record status against the packages (exit non-zero on any problem)
 //   status     each node's record status (+ drift) + each package and where it stands + what waits on you
 //              (--json: grovespec-status/v2 — the same model machine-readable)
-//   check      [TASK-N|WP-N] the packages that can be worked now / can this one / where a node stands
+//   check      [SPEC-N|WP-N] the packages that can be worked now / can this one / where a node stands
 //   next [--auto]  the ONE step to run now. Human rulings are skipped; a clean sealed package
 //              gate is named as a machine-takeable step in every mode
 //   approve <WP-N|tree> [--human]  decide a sealed pass: verifies the seal covers the CURRENT
@@ -11,8 +11,8 @@
 //              (its nodes built). Writes no evidence. `approve tree` is human-only
 //   reopen tree decomposition|fidelity  a structure or refs change: the tree gate starts a fresh cycle
 //   ratify WP-N…  the human coming back: stamps machine-taken gates as theirs
-//   diff WP-N  the package's cycle diff, mechanically (its nodes' TASK-N: commits after start WP-N: + working tree)
-//   files TASK-N  which code belongs to the node, across every cycle (derived, never stored)
+//   diff WP-N  the package's cycle diff, mechanically (its nodes' SPEC-N: commits after start WP-N: + working tree)
+//   files SPEC-N  which code belongs to the node, across every cycle (derived, never stored)
 //   test [WP-N|milestone]  run config review.test; with WP-N, record exit+log as the package's
 //              evidence (the build hands over: open → review); `milestone` runs milestone.test
 //              (else review.test) as the close run and records it for retro, bound to HEAD
@@ -30,7 +30,7 @@
 //              repository works which package, or the tree: every package step and every
 //              tree-wide step claims first; next skips what another worktree holds, or
 //              closed on a branch not merged here
-//   impact TASK-N  who a contract change on the node reaches (the consumer set) — plan pulls them into the package
+//   impact SPEC-N  who a contract change on the node reaches (the consumer set) — plan pulls them into the package
 //   tree       the id-only tree.md rendered with names + record status
 //   lang       the project's reply/artifact language (config.language)
 //   locale     detect the OS language (for init); prints nothing if undetectable
@@ -42,17 +42,26 @@
 //              surgical + idempotent. install|remove is init's runtime step, so it also
 //              restores a missing .grovespec/.gitignore from templates/gitignore
 //   uninstall [--purge]  remove the tool (runtime + skills + hook registration); the
-//              ledger (gate records · config · docs/) stays unless --purge
-//   package [add <model> TASK-…|start WP-N [--human]|drop WP-N]  the work packages — the only
+//              ledger (gate records · config) and docs/ stay — --purge takes the ledger, never docs/
+//   package [add <model> SPEC-…|start WP-N [--human]|drop WP-N]  the work packages — the only
 //              unit of work: plan adds them, the start gate opens one (its nodes in-progress),
 //              the last approve closes it (built), drop puts it down
-//   retro      the milestone's closing look: is a retrospective owed (TASK- work since the
+//   retro      the milestone's closing look: is a retrospective owed (SPEC- work since the
 //              last retro record), plus the milestone measured — grovespec-retro's floor
-//   migrate changelog|issues|packages  changelog: move each Task's Change Log entries to their own
-//              file under <paths.tasks>/changelog/ (v0.28.0); issues: turn every unchecked findings ·
-//              restructuring · requests item into an issue file; packages: move a v0.31.x project onto
-//              work packages (v0.32.0 — record statuses, package files, followups → issues) — each
-//              run once, between steps, then commit
+//   migrate changelog|issues|packages|specs  changelog: move each spec's Change Log entries to
+//              their own file under <paths.specs>/changelog/ (v0.28.0); issues: turn every unchecked
+//              findings · restructuring · requests item into an issue file; packages: move a v0.31.x
+//              project onto work packages (v0.32.0 — record statuses, package files, followups →
+//              issues; stamps format 2); specs: the nodes become specs, TASK-N → SPEC-N, files and
+//              every reference (1.0) — each run once, between steps, then commit
+//   post WP-N  post a closed package once: scan what the push would send for secrets, then push to
+//              the remote · branch config publish names (never forced, never elsewhere); with
+//              publish.auto off, or a branch whose push deploys, print the command instead
+//   release list|last <kind>|add <kind> <name…> [--body <file>]  the versions (in-house · test ·
+//              service): add records one at HEAD (refused while a package is open, a must-fix
+//              issue is open, or — for service — a placeholder remains); last prints its anchor
+//   placeholders  the placeholders left in the product, by the naming rule (`.placeholder.` in a
+//              file name, a placeholder/ directory, a PLACEHOLDER: marker) — never a kept list
 //   version    the installed runtime's version (.grovespec/VERSION)
 //
 // Runtime: Node 18+, node builtins only — no package.json, no npm install.
@@ -82,23 +91,24 @@ import { cmdClaim } from './lib/cmd-claim.mjs'
 import { cmdMigrate } from './lib/cmd-migrate.mjs'
 import { cmdPackage } from './lib/cmd-package.mjs'
 import { cmdIssue } from './lib/cmd-issue.mjs'
+import { cmdPost, cmdRelease, cmdPlaceholders } from './lib/cmd-release.mjs'
 
 const [cmd = '', arg = ''] = process.argv.slice(2)
 const rest = process.argv.slice(3)
 
 // The one spelling of the command surface (tests/doccheck.sh pins it against the
 // dispatch table, the header comment and README — edit them together).
-const USAGE = 'grovespec — validate | status [--json] | check [TASK-N|WP-N] | next [--auto] | approve <WP-N|tree> [--human] | reopen tree decomposition|fidelity | ratify WP-N… | diff WP-N | files TASK-N | test [WP-N|milestone] | fresh | followups [TASK-N] | issue add --type bug|improvement --source <kind> --severity … [--nodes …] <title…> | pin <WP-N|tree> | id | claim [list|<WP-N|tree> [step]|end|release <WP-N|tree>] | lang | locale | interview [claude|codex] | hooks install|remove|status | uninstall [--purge] | retro | migrate changelog|issues|packages | package [add <model> TASK-…|start WP-N [--human]|drop WP-N] | impact TASK-N | tree | version\n'
+const USAGE = 'grovespec — validate | status [--json] | check [SPEC-N|WP-N] | next [--auto] | approve <WP-N|tree> [--human] | reopen tree decomposition|fidelity | ratify WP-N… | diff WP-N | files SPEC-N | test [WP-N|milestone] | fresh | followups [SPEC-N] | issue add --type bug|improvement --source <kind> --severity … [--nodes …] <title…> | pin <WP-N|tree> | id | claim [list|<WP-N|tree> [step]|end|release <WP-N|tree>] | lang | locale | interview [claude|codex] | hooks install|remove|status | uninstall [--purge] | retro | migrate changelog|issues|packages|specs | package [add <model> SPEC-…|start WP-N [--human]|drop WP-N] | impact SPEC-N | tree | post WP-N | release list|last <kind>|add <kind> <name…> | placeholders | version\n'
 
 // The argv gate: an unknown flag or a surplus argument is a typo'd INTENTION and exits 2 —
-// `approve TASK-1 --humman` used to be silently accepted and recorded a MACHINE decision
+// `approve SPEC-1 --humman` used to be silently accepted and recorded a MACHINE decision
 // where a human one was meant. Missing arguments still fall through to each command's own
 // usage line (those messages are pinned contracts). Table: cmd → [max positionals, flags].
 const AV = {
   validate: [0], status: [0, ['--json']], check: [1], next: [0, ['--auto', 'auto']],
   approve: [1, ['--human']], reopen: [2], ratify: [Infinity], diff: [1], files: [1],
   test: [1], fresh: [0], followups: [1], pin: [1], id: [0], claim: [2], lang: [0], locale: [0],
-  interview: [1], hooks: [1], uninstall: [0, ['--purge']], retro: [0], migrate: [1], package: [Infinity, ['--human']], impact: [1], tree: [0], version: [0]
+  interview: [1], hooks: [1], uninstall: [0, ['--purge']], retro: [0], migrate: [1], package: [Infinity, ['--human']], impact: [1], tree: [0], post: [1], placeholders: [0], version: [0]
 }
 // No command takes two flags, and none takes the same one twice — `next --auto --auto`
 // and `next --auto auto` (aliases of one flag) are both a surplus token, not emphasis.
@@ -116,13 +126,14 @@ if (AV[cmd] !== undefined) {
 // A refusal is exit 2 with the path: no wait, no automatic reclaim (lib/lock.mjs).
 // (id and claim write only the repository-shared state, under that state's own short
 // lock — lib/shared.mjs — so they are not in this table: run.lock is one checkout's.)
-const MUTATES = { approve: () => true, ratify: () => true, reopen: () => true, pin: () => true, test: () => arg !== '', hooks: () => arg !== 'status', uninstall: () => true, migrate: () => true, issue: () => arg === 'add', package: () => ['add', 'start', 'drop'].includes(arg) }
+const MUTATES = { approve: () => true, ratify: () => true, reopen: () => true, pin: () => true, test: () => arg !== '', hooks: () => arg !== 'status', uninstall: () => true, migrate: () => true, issue: () => arg === 'add', release: () => arg === 'add', post: () => true, package: () => ['add', 'start', 'drop'].includes(arg) }
 
 // Commands that answer ABOUT the runtime or the environment, never about the project's
 // content — the four that stay reachable across a format boundary (a skewed project
 // still needs to be told which runtime it is looking at, and in which language).
 const VERSION_EXEMPT = ['version', 'lang', 'locale', 'interview']
-const refusal = (cmd !== '' && !VERSION_EXEMPT.includes(cmd)) ? versionRefusal(findRoot()) : null
+// `migrate` also reads the one format before this one — moving it is that command's job.
+const refusal = (cmd !== '' && !VERSION_EXEMPT.includes(cmd)) ? versionRefusal(findRoot(), { migrating: cmd === 'migrate' }) : null
 const langRefusal = cmd === 'lang' ? languageRefusal(findRoot()) : null
 
 // Config paths that cannot be resolved inside the project are a dispatcher-level
@@ -170,11 +181,11 @@ if (badArg !== null) {
   ec = 2
 } else if (frontmatterRefusal !== null) {
   for (const m of frontmatterRefusal) process.stdout.write(`${m}\n`)
-  process.stdout.write('malformed Task frontmatter makes the record status ambiguous — nothing was read as a verdict and nothing was written (grovespec validate explains; restore both --- fences, then re-run)\n')
+  process.stdout.write('malformed spec frontmatter makes the record status ambiguous — nothing was read as a verdict and nothing was written (grovespec validate explains; restore both --- fences, then re-run)\n')
   ec = 2
 } else if (MUTATES[cmd] !== undefined && MUTATES[cmd]() && (held = acquire(findRoot())) === null) {
   process.stdout.write(`another grovespec run holds the write lock: ${lockPath(findRoot())}\n`)
-  process.stdout.write('a second writer is refused, not queued — interleaved task/record writes are how a gate record lies. If NO other grovespec is running, a crashed run left this; delete that directory yourself and re-run.\n')
+  process.stdout.write('a second writer is refused, not queued — interleaved spec/record writes are how a gate record lies. If NO other grovespec is running, a crashed run left this; delete that directory yourself and re-run.\n')
   ec = 2
 } else {
   try {
@@ -227,6 +238,9 @@ if (badArg !== null) {
       case 'claim': ec = cmdClaim(new Project(), rest); break
       case 'impact': ec = cmdImpact(new Project(), arg); break
       case 'tree': ec = cmdTree(new Project()); break
+      case 'post': ec = cmdPost(new Project(), arg); break
+      case 'release': ec = cmdRelease(new Project(), rest); break
+      case 'placeholders': ec = cmdPlaceholders(new Project()); break
       case 'version': ec = cmdVersion(new Project()); break
       default:
         process.stdout.write(USAGE)

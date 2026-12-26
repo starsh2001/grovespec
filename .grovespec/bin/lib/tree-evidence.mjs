@@ -1,5 +1,5 @@
 // The tree gate reviews more than tree.md.  A decomposition reviewer also reads the
-// brief and each Task's cheap identity/intent fields; a fidelity reviewer reads the
+// brief and each spec's cheap identity/intent fields; a fidelity reviewer reads the
 // mapped Contracts, the code, and what the survey parked as wrong.  This module gives that
 // mode-specific input set one deterministic spelling so `pin tree` can bind the exact
 // substrate and `approve tree` can prove it did not change under the verdict.
@@ -36,7 +36,7 @@ function sectionText (text, name, path) {
 
 function readTask (P, file) {
   const text = P.read(file)
-  if (text === null) throw new TreeEvidenceError(`${file}: Task disappeared while sealing the tree review`)
+  if (text === null) throw new TreeEvidenceError(`${file}: spec disappeared while sealing the tree review`)
   return text
 }
 
@@ -192,7 +192,7 @@ export function treeEvidenceDigest (P, mode) {
     throw new TreeEvidenceError(`tree_evidence_mode '${mode}' is invalid -- use ${TREE_EVIDENCE_MODES.join('|')}`)
   }
   const structure = treeRows(P.treeText()).map(({ tid, parent }) => ({ target: tid, parent }))
-  const tasks = P.taskFiles().map(file => taskIdentity(P, file, mode))
+  const tasks = P.specFiles().map(file => taskIdentity(P, file, mode))
   let evidence
   if (mode === 'decomposition') {
     const brief = P.read(P.briefPath)

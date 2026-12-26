@@ -1,20 +1,20 @@
 // package — the work package's runtime half (redesign phase 2; the model: packages.mjs).
 //   package                         list them
-//   package add <model> TASK-…      a new WP-N.md, planned — grovespec-plan fills its goal and works
+//   package add <model> SPEC-…      a new WP-N.md, planned — grovespec-plan fills its goal and works
 //   package start WP-N [--human]    the start gate: open it, its members in-progress
 //   package drop WP-N               put it down: its members back where they were
 // The last approve closes a package (cmd-approve). config `packages:` (`<model>: <AC items one
 // session of it covers>`) is the plan's guide, not a gate: add and list report against it.
 import { mkdirSync } from 'node:fs'
 import { writeAtomic } from './project.mjs'
-import { nodeSize, splitLines, setFmValue, fmValue } from './core.mjs'
+import { nodeSize, splitLines, setFmValue, fmValue, isNodeId } from './core.mjs'
 import { git, repoState, packageStart } from './git.mjs'
 import { packageState, packagePath, now, startBlock, PACKAGE_ID } from './packages.mjs'
 import { allocateIds } from './cmd-issue.mjs'
 import { releaseOnDone, endStepMark, startHold } from './cmd-claim.mjs'
 
 const say = s => process.stdout.write(s + '\n')
-const TID = /^TASK-[0-9]+$/
+const TID = { test: isNodeId }
 
 // The lines of config `packages:`, read leniently enough for real model names — `opus[1m]`,
 // a quoted `"gpt-5.1-codex"` (the shared config reader takes plain identifier keys only).
@@ -37,7 +37,7 @@ export function packageModels (P) {
   for (const { key, value } of packageEntries(P.configText)) if (value !== null && /^[0-9]+$/.test(value)) m.set(key, Number(value))
   return m
 }
-export const acOf = (P, nodes) => nodes.reduce((sum, t) => sum + nodeSize(P.read(P.taskPath(t)) ?? '').ac, 0)
+export const acOf = (P, nodes) => nodes.reduce((sum, t) => sum + nodeSize(P.read(P.specPath(t)) ?? '').ac, 0)
 
 // The runtime's own fields, in place; every other line keeps its bytes.
 export function setFields (text, kv) {
@@ -48,17 +48,17 @@ export function setFields (text, kv) {
   }
   return text
 }
-// A member Task's record status — null when its frontmatter cannot take the write.
+// A member spec's record status — null when its frontmatter cannot take the write.
 export function setRecord (P, tid, value) {
-  const text = P.read(P.taskPath(tid))
+  const text = P.read(P.specPath(tid))
   const next = text === null ? null : setFmValue(text, 'status', value)
   if (next === null) return false
-  if (next !== text) writeAtomic(P.taskPath(tid), next)
+  if (next !== text) writeAtomic(P.specPath(tid), next)
   return true
 }
 
 const USAGE = 'usage: grovespec package                         — list the work packages\n' +
-  '       grovespec package add <model> TASK-…      — a new planned package of these nodes (grovespec-plan)\n' +
+  '       grovespec package add <model> SPEC-…      — a new planned package of these nodes (grovespec-plan)\n' +
   '       grovespec package start WP-N [--human]    — the start gate: open it, its nodes in-progress\n' +
   '       grovespec package drop WP-N               — put it down: its nodes go back to where they were\n'
 
@@ -92,15 +92,14 @@ function add (P, st, args) {
   const ids = new Set(P.treeIds())
   const seen = new Set()
   for (const t of nodes) {
-    if (!TID.test(t)) { say(`'${t}' is not a TASK id`); return 2 }
+    if (!TID.test(t)) { say(`'${t}' is not a SPEC id`); return 2 }
     if (seen.has(t)) { say(`${t} is named twice`); return 2 }
     seen.add(t)
     if (!ids.has(t)) { say(`${t} is not in the tree`); return 2 }
     const other = st.openOf(t)
     if (other !== null) { say(`${t} is in ${other.id}, which is ${other.status} — one session builds a node; plan this one after it (after: [${other.id}])`); return 2 }
   }
-  const legacy = [...(P.read(`${P.root}/.grovespec/packages.yaml`) ?? '').matchAll(/\bWP-([0-9]+)\b/g)].map(m => Number(m[1]))
-  const got = allocateIds(P, { name: 'WP', files: st.packages.map(p => p.file), key: '#packages', extra: legacy }, 1)
+  const got = allocateIds(P, { name: 'WP', files: st.packages.map(p => p.file), key: '#packages' }, 1)
   if (got.refused) { say(`cannot issue a package id — ${got.refused}`); return 2 }
   const id = got.ids[0]
   const text = ['---', `id: ${id}`, 'stage: main', 'status: planned', `model: ${model}`, `nodes: [${nodes.join(', ')}]`, 'after: []',
@@ -108,7 +107,7 @@ function add (P, st, args) {
     '## Works', '### W1 <work title>', '- Status: Todo', `- Nodes: ${nodes.join(', ')}`, '- Issues:', '<what to do, and when it counts as done>', ''].join('\n')
   mkdirSync(P.packagesDir, { recursive: true })
   writeAtomic(packagePath(P, id), text)
-  say(`package: ${id} — ${model} builds ${nodes.join(' · ')} (planned) → ${packagePath(P, id).slice(P.root.length + 1)}; write its goal, works, stage and after`)
+  say(`package: ${id} — ${model} builds ${nodes.join(' · ')} (planned) → ${packagePath(P, id).slice(P.root.length + 1)}; write its goal, works and after`)
   const budget = packageModels(P).get(model)
   if (budget !== undefined) {
     const ac = acOf(P, nodes)
@@ -142,7 +141,7 @@ function start (P, st, id, human) {
   if (ts === null) { say(`GROVESPEC_NOW is not an ISO-8601 UTC timestamp: '${process.env.GROVESPEC_NOW}' — refused`); return 2 }
   const text = setFields(P.read(p.file), { status: 'open', scope: human ? 'human' : 'machine', opened: ts })
   if (text === null) { say(`${p.file}  the frontmatter cannot take the start (status · scope · opened must be there) — nothing was started`); return 2 }
-  for (const t of p.nodes) if (fmValue(P.read(P.taskPath(t)) ?? '', 'status') === '') { say(`${t}: no status field to write — nothing was started`); return 2 }
+  for (const t of p.nodes) if (fmValue(P.read(P.specPath(t)) ?? '', 'status') === '') { say(`${t}: no status field to write — nothing was started`); return 2 }
   writeAtomic(p.file, text)
   for (const t of p.nodes) setRecord(P, t, 'in-progress')
   P.forget()
@@ -151,7 +150,7 @@ function start (P, st, id, human) {
   return 0
 }
 
-// Where a member stood right before this package opened: its Task's record in the start
+// Where a member stood right before this package opened: its spec's record in the start
 // commit's parent (at HEAD, when the start is not committed yet) — built if it said built,
 // otherwise planned. Only that state counts: a node the survey mapped, or a closed package
 // once built, may since have been set back to planned (migrate packages turns a reopened
@@ -162,7 +161,7 @@ function start (P, st, id, human) {
 // project's later `start WP-N:` of the same number was read instead — its parent showed this
 // project's member already in-progress, and a node built before the start came back planned
 // (external re-review 2026-12-15, F5). `at` = that commit (with its files), or null to read HEAD.
-// The Task file is read where the start commit wrote it, not at the current paths.tasks: a
+// The spec file is read where the start commit wrote it, not at the current paths.tasks: a
 // project that moved a path setting after the start lost the pre-start state the same way
 // packageStart did (external re-review 3, 2026-12-16, F6). Its own Change Log file is not its
 // record; a member the start did not touch (already in-progress), or an ambiguous one, falls
@@ -175,7 +174,7 @@ function startedAt (P, id) {
 function priorRecord (P, at, t) {
   if (at === undefined) return 'planned'
   const then = at ? at.files.filter(f => (f === `${t}.md` || f.endsWith(`/${t}.md`)) && !f.endsWith(`/changelog/${t}.md`)) : []
-  const where = then.length === 1 ? `${at.h}^:${then[0]}` : `${at ? `${at.h}^` : 'HEAD'}:./${P.taskPath(t).slice(P.root.length + 1)}`
+  const where = then.length === 1 ? `${at.h}^:${then[0]}` : `${at ? `${at.h}^` : 'HEAD'}:./${P.specPath(t).slice(P.root.length + 1)}`
   const r = git(P.root, ['show', where])
   const was = r.ok ? fmValue(r.out, 'status') : ''
   return was === 'built' || was === 'done' ? 'built' : 'planned'
@@ -191,7 +190,7 @@ function drop (P, st, id) {
   const text = setFields(P.read(p.file), { status: 'dropped', closed: ts })
   if (text === null) { say(`${p.file}  the frontmatter cannot take the drop (status · closed must be there) — nothing was dropped`); return 2 }
   const at = p.live ? startedAt(P, id) : undefined
-  const back = p.live ? p.nodes.filter(t => P.read(P.taskPath(t)) !== null).map(t => [t, priorRecord(P, at, t)]) : []
+  const back = p.live ? p.nodes.filter(t => P.read(P.specPath(t)) !== null).map(t => [t, priorRecord(P, at, t)]) : []
   writeAtomic(p.file, text)
   for (const [t, v] of back) setRecord(P, t, v)
   P.forget()

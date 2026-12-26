@@ -15,7 +15,7 @@
 // agent can fumble moves into the runtime).
 //
 // FAIL-OPEN, always: this hook is advice, so every failure path — no .grovespec,
-// config hooks: off, no git, malformed input, unreadable Task — exits 0 silently.
+// config hooks: off, no git, malformed input, unreadable spec — exits 0 silently.
 // An advisory layer that can block an edit has changed sides. The one visible
 // failure is deliberate: a dangling settings.json registration after .grovespec
 // was deleted makes `node` print a cannot-find-module line, which is the cleanup
@@ -64,7 +64,7 @@ const canon = p => {
 }
 const unq = v => String(v).trim().replace(/^(['"])(.*)\1$/, '$2')
 
-// Backticked public names from a Task's Contract section — the observable surface
+// Backticked public names from a spec's Contract section — the observable surface
 // a consumer can rely on. Identifier-shaped only: prose in backticks isn't a name.
 function contractIdents (taskText) {
   const m = taskText.match(/^## Contract$([\s\S]*?)(?=^## )/m)
@@ -123,11 +123,14 @@ async function main () {
   const core = await import(new URL('./lib/core.mjs', import.meta.url).href)
   const pathValue = (key, dflt) => canon(unq(core.cfgValue(cfg, 'paths', key))) || canon(dflt)
   if (core.topValue(cfg, 'hooks') === 'off') return
-  const { HOST_PATHS } = await import(new URL('./lib/project.mjs', import.meta.url).href)
+  const { HOST_PATHS, FORMAT, tasksLayout } = await import(new URL('./lib/project.mjs', import.meta.url).href)
 
   const rootAbs = resolve(root)
-  const tasksDir = pathValue('tasks', 'docs/tasks')
-  const own = ['.grovespec', tasksDir, pathValue('tree', 'docs/tree.md'), pathValue('brief', 'docs/brief.md'),
+  // Format 2 with SPEC-N under paths.specs only: an older project is refused by every command
+  // until it migrates, and the hook does not advise off a layout it would misread.
+  if (core.topValue(cfg, 'version') !== FORMAT || tasksLayout(root, cfg)) return
+  const specsDir = pathValue('specs', 'docs/specs')
+  const own = ['.grovespec', specsDir, pathValue('tree', 'docs/tree.md'), pathValue('brief', 'docs/brief.md'),
     pathValue('conventions', 'docs/conventions.md'), pathValue('ref', 'docs/ref'), pathValue('issues', 'docs/issues'),
     pathValue('findings', 'docs/findings.md'), pathValue('restructuring', 'docs/restructuring.md'),
     pathValue('requests', 'docs/requests.md'), pathValue('review', '.grovespec/review'), ...HOST_PATHS]
@@ -142,20 +145,20 @@ async function main () {
     if (own.some(a => rel === a || rel.startsWith(`${a}/`))) continue
     product = true
 
-    // Owner = the most recent `TASK-N:` cycle commit that touched this file. A file
+    // Owner = the most recent `SPEC-N:` cycle commit that touched this file. A file
     // in several nodes' footprints routes to its latest owner — the heuristic is
     // stated, and fresh re-answers it at absorption time with full history.
     const r = spawnSync('git', ['-C', root, 'log', '--format=%s', '--max-count=300', '--', rel], { encoding: 'utf8' })
     if (r.status !== 0 || typeof r.stdout !== 'string') continue
     let owner = null
     for (const s of r.stdout.split('\n')) {
-      const m = s.match(/^(TASK-\d+): /)
-      if (m) { owner = m[1]; break }
+      const m = core.commitNode(s)
+      if (m) { owner = m; break }
     }
     if (owner === null) continue // unowned (new file) — fresh's business, not a routing call
 
     let task = ''
-    try { task = readFileSync(`${root}/${tasksDir}/${owner}.md`, 'utf8') } catch { continue }
+    try { task = readFileSync(`${root}/${specsDir}/${owner}.md`, 'utf8') } catch { continue }
     const status = (task.match(/^status:\s*(\S+)/m) ?? [])[1] ?? ''
     if (status !== 'built') continue // a node a package is building: its edits belong to that cycle — no nag
     const name = (task.match(/^name:\s*"?([^"\n]*)"?\s*$/m) ?? [])[1] ?? ''
@@ -198,7 +201,7 @@ async function main () {
       try { tree = readFileSync(`${root}/${pathValue('tree', 'docs/tree.md')}`, 'utf8') } catch { tree = '' }
       for (const r of core.treeRows(tree)) {
         let text = ''
-        try { text = readFileSync(`${root}/${tasksDir}/${r.tid}.md`, 'utf8') } catch { continue }
+        try { text = readFileSync(`${root}/${specsDir}/${r.tid}.md`, 'utf8') } catch { continue }
         const st = core.fmValue(text, 'status')
         if (st !== 'built') { open = `${r.tid} ${st}`; break }
       }

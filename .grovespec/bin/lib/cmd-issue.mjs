@@ -7,6 +7,7 @@
 // path under it any commit touched) + 1, never below what this repository already issued —
 // the shared floor in the git common dir, so two worktrees never hand out the same number.
 import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { isNodeId } from './core.mjs'
 import { repoState, shallowState, showPrefix, allTouchedPaths, allSubjects, gitFailure } from './git.mjs'
 import { sharedContext, readState, writeState, withSharedLock, STATE_REMEDY } from './shared.mjs'
 
@@ -14,8 +15,8 @@ const say = s => process.stdout.write(s + '\n')
 
 export const ISSUE_TYPES = ['bug', 'improvement']
 export const ISSUE_SEVERITIES = ['low', 'medium', 'high', 'critical']
-export const ISSUE_SOURCES = ['retro', 'review', 'survey', 'request', 'hand-edit']
-const USAGE = `usage: grovespec issue add --type ${ISSUE_TYPES.join('|')} --source ${ISSUE_SOURCES.join('|')}[ — <where>] --severity ${ISSUE_SEVERITIES.join('|')} [--nodes TASK-a,TASK-b] [--body <file>] <title…>  (the description: --body <file>, else stdin)`
+export const ISSUE_SOURCES = ['retro', 'review', 'survey', 'request', 'hand-edit', 'release']
+const USAGE = `usage: grovespec issue add --type ${ISSUE_TYPES.join('|')} --source ${ISSUE_SOURCES.join('|')}[ — <where>] --severity ${ISSUE_SEVERITIES.join('|')} [--nodes SPEC-a,SPEC-b] [--body <file>] <title…>  (the description: --body <file>, else stdin)`
 
 // The file, section by section, in the board's order. An empty section keeps the board's
 // own shape (a blank line where the value would be).
@@ -135,8 +136,8 @@ export function cmdIssue (P, args) {
   if (severity === '') return refuse(`--severity is required — ${ISSUE_SEVERITIES.join('|')}, by the bar in FORMATS.md "Issues" (it decides whether the issue can open a milestone)`)
   if (!ISSUE_SEVERITIES.includes(severity)) return refuse(`--severity '${severity}' — use ${ISSUE_SEVERITIES.join('|')}`)
   if (source === null) return refuse(`--source '${opt['--source'] ?? ''}' — use ${ISSUE_SOURCES.join('|')}, optionally followed by ' — <where>'`)
-  const badNode = nodes.find(t => !/^TASK-[0-9]+$/.test(t))
-  if (badNode !== undefined) return refuse(`--nodes '${badNode}' is not a node id (TASK-N)`)
+  const badNode = nodes.find(t => !isNodeId(t))
+  if (badNode !== undefined) return refuse(`--nodes '${badNode}' is not a node id (SPEC-N)`)
   if (title === '') return refuse('no title')
 
   let raw

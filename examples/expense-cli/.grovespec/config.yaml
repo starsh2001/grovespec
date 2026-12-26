@@ -1,11 +1,11 @@
-version: 1
+version: 2
 language: en
 
 paths:
   brief: docs/brief.md
   tree: docs/tree.md
   conventions: docs/conventions.md
-  tasks: docs/tasks/
+  specs: docs/specs/
   ref: docs/ref/
 
 review:

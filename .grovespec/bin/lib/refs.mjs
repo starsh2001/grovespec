@@ -1,4 +1,4 @@
-// Ref sources — which ref clauses a Task cites (`refs`), the ref/index.md catalog, and the
+// Ref sources — which ref clauses a spec cites (`refs`), the ref/index.md catalog, and the
 // source-scope digest the tree gate seals (a structural change that moves a source assignment
 // re-takes the tree gate). Plus the Change Log reader (its own file since v0.28.0). What is
 // left of the node spec gate's source-evidence packet after the redesign removed that gate.
@@ -6,10 +6,9 @@ import { createHash } from 'node:crypto'
 import { isAbsolute, relative } from 'node:path'
 import { realpathSync, readdirSync, statSync } from 'node:fs'
 import {
-  fmValue, frontmatterBoundaryProblem, frontmatterLines, markdownStructureLines, splitLines
+  fmValue, frontmatterBoundaryProblem, frontmatterLines, markdownStructureLines, splitLines, ID, isNodeId
 } from './core.mjs'
 
-const SOURCE_CLAUSE_PROTOCOL = 'grovespec-source-clause/v2'
 const SOURCE_SCOPE_PROTOCOL = 'grovespec-source-scope/v1'
 
 const sha256 = s => createHash('sha256').update(s, 'utf8').digest('hex')
@@ -134,7 +133,7 @@ export function normalizeScopeArgs (args, { allowEmpty = false } = {}) {
     seen.add(key)
     for (let j = 0; j < i; j++) {
       const prior = parsed[j]
-      if (prior.file !== s.file || prior.kind !== s.kind) continue // a heading beside a range: checked on the read lines (buildSourcePacket)
+      if (prior.file !== s.file || prior.kind !== s.kind) continue // a heading beside a range: different kinds, not compared
       const overlap = s.kind === 'lines'
         ? s.start <= prior.end && prior.start <= s.end
         : s.location.startsWith(`${prior.location}.`) || prior.location.startsWith(`${s.location}.`)
@@ -180,7 +179,7 @@ function refsField (taskText, at) {
 }
 
 // Validate only the optional field's syntax.  Legacy assignment derivation is a gate
-// concern and is intentionally not forced onto every pre-protocol Task by `validate`.
+// concern and is intentionally not forced onto every pre-protocol spec by `validate`.
 export function validateTaskRefsSyntax (taskText, at) {
   refsField(taskText, at)
 }
@@ -272,7 +271,7 @@ function indexCatalog (P) {
 
 const currentIndexRows = P => indexCatalog(P).rows
 
-// The catalog rows whose Location reads as prose, for `validate`'s notice: no Task can
+// The catalog rows whose Location reads as prose, for `validate`'s notice: no spec can
 // cite them.  Null when the project keeps no catalog; a broken catalog throws.
 export function skippedIndexRows (P) {
   if (P.read(P.refIndexPath()) === null) return null
@@ -303,7 +302,7 @@ function assertCurrentScope (P, scope, currentRows = canonicalCurrentIndexRoster
   for (const s of scope) {
     const key = `${s.file}@${s.location}`
     // An index topic may deliberately point at a containing section (`§5`) while a
-    // Task covers one exact child heading (`§5.4`).  Dot-boundary ancestry is current;
+    // spec covers one exact child heading (`§5.4`).  Dot-boundary ancestry is current;
     // textual prefixing is not (`§5` never admits `§50`).  When several catalog rows
     // are ancestors, the most-specific one is authoritative.
     // A line range is current inside a catalog range that contains it; the narrowest
@@ -458,15 +457,15 @@ function materialForSection (P, scope) {
   const path = exactChildPath(P, scope.file)
   const text = P.read(path)
   if (text === null) fail(`cannot read ref source '${scope.file}'`)
-  let stack, headings, entries, span, opening
+  let stack, headings, entries, opening
   if (scope.kind === 'lines') {
     const range = rangeEntries(text, scope, scope.file)
-    stack = range.stack; entries = range.entries; span = range.span
+    stack = range.stack; entries = range.entries
     headings = []
     opening = stack.length ? stack[stack.length - 1].title : scope.location
   } else {
     const section = sectionEntries(text, scope, scope.file)
-    entries = section.entries; span = section.span
+    entries = section.entries
     stack = [{ depth: section.selected.depth, title: section.selected.title }]
     headings = [{ depth: section.selected.depth, title: section.selected.title, path: section.selected.title }]
     opening = section.selected.title
@@ -492,20 +491,9 @@ function materialForSection (P, scope) {
       excluded: !block.fenced && /^\(gap\)(?:\s|$)/iu.test(text)
     })))
   if (!candidates.length) fail(`${scope.file}@${scope.location}: selected source has no logical clause candidates`)
-  const clauses = []
-  for (const candidate of candidates) {
-    if (candidate.excluded) continue
-    const ordinal = clauses.length + 1
-    const source = `${scope.file}@${scope.location}:${ordinal}`
-    // Stable identity preimage (tests and other hosts may implement this verbatim):
-    // grovespec-source-clause/v2 NUL file NUL canonical-location NUL ordinal
-    // NUL canonical-heading-path NUL canonical-text
-    const id = 'SC-' + sha256(`${SOURCE_CLAUSE_PROTOCOL}\0${scope.file}\0${scope.location}\0${ordinal}\0${candidate.heading}\0${candidate.text}`).slice(0, 24)
-    clauses.push({ id, source, heading: candidate.heading, text: candidate.text, c1: 'UNSET', c1_case: 'UNSET', c1_basis: 'UNSET', c3: 'UNSET', c3_basis: 'UNSET' })
-  }
   const fences = entries.filter(entry => entry.fenceBoundary)
     .map(entry => ({ kind: entry.fenceBoundary, text: entry.fenceText }))
-  return { headings, fences, candidates, clauses, span }
+  return { headings, fences, candidates }
 }
 
 function legacyCitations (taskText, at) {
@@ -554,25 +542,24 @@ function legacyCitations (taskText, at) {
   return normalizeScopeArgs([...unique], { allowEmpty: true })
 }
 
-// One authoritative answer to "which frozen ref sections belong to this Task?".
-// Every producer/consumer (source, pin, approve, validate, and the tree seal) calls it;
+// One authoritative answer to "which frozen ref sections belong to this spec?".
+// Every producer/consumer (pin, approve, validate, and the tree seal) calls it;
 // accepting caller-provided scope without this comparison is the omission this protocol
 // exists to remove.
-export function taskRefAssignment (P, target, { requireCurrent = false } = {}) {
-  if (!/^TASK-[0-9]+$/.test(target)) fail(`invalid target '${target}' -- expected TASK-N`)
-  const taskText = P.read(P.taskPath(target))
+export function taskRefAssignment (P, target) {
+  if (!isNodeId(target)) fail(`invalid target '${target}' -- expected ${ID}-N`)
+  const taskText = P.read(P.specPath(target))
   if (taskText === null) fail(`no such node: ${target}`)
-  const explicit = refsField(taskText, P.taskPath(target))
+  const explicit = refsField(taskText, P.specPath(target))
   let assignment
   if (explicit.present) {
     assignment = { mode: 'explicit', scope: explicit.scope }
   } else {
-    const scope = legacyCitations(taskText, P.taskPath(target))
+    const scope = legacyCitations(taskText, P.specPath(target))
     if (scope.length) assignment = { mode: 'legacy-citations', scope }
     else if (fmValue(taskText, 'origin') === 'mapped') assignment = { mode: 'legacy-mapped-no-ref', scope: [] }
     else fail(`${target}: no ref assignment — add canonical frontmatter 'refs: []' for intentional no-ref, or list every assigned coordinate`)
   }
-  if (requireCurrent && assignment.scope.length) assertCurrentScope(P, assignment.scope)
   return assignment
 }
 
@@ -601,7 +588,7 @@ export function sourceScopeDigest (P) {
   const hasAssignedSources = selected.size > 0
   // A surveyed brownfield tree made entirely of mapped, no-ref nodes still records
   // what IS, not what a brought-in catalog says should be.  But the catalog's observed
-  // roster/material is a tripwire: if new intent arrives while every Task remains
+  // roster/material is a tripwire: if new intent arrives while every spec remains
   // unassigned, the old fidelity approval must go stale instead of silently retaining
   // an empty map.  `active:false` keeps it out of D1's semantic criterion; present/rows
   // bind only the observation made at the fidelity gate.
@@ -645,13 +632,7 @@ function sectionRange (lines, name) {
   return { start: start + 1, end }
 }
 
-function sectionBlocks (taskText, name, at) {
-  const lines = visibleMarkdownLines(taskText, at)
-  const range = sectionRange(lines, name)
-  return range === null ? [] : logicalBlocks(lines.slice(range.start, range.end))
-}
-
-export const LINK_LINE = /^- \[[^\]]*\]\(changelog\/(TASK-[0-9]+)\.md\)[ \t]*$/
+export const LINK_LINE = /^- \[[^\]]*\]\(changelog\/((?:SPEC|TASK)-[0-9]+)\.md\)[ \t]*$/
 function linkLines (lines, raw, range) {
   const out = []
   for (let i = range.start; i < range.end; i++) {
@@ -669,16 +650,16 @@ function linkLines (lines, raw, range) {
 
 // A node's Change Log, read ONE way (v0.28.0) — by the resolver below, by validate and by
 // `migrate changelog`, so what a step is told, what validate passes and what a move keeps
-// are the same blocks the anchors name. It is a file of its own beside the Task, and the
-// Task's section keeps a link line to it. A section that links its file has moved: the
+// are the same blocks the anchors name. It is a file of its own beside the spec, and the
+// spec's section keeps a link line to it. A section that links its file has moved: the
 // file alone is the record, and an entry left beside the link is read by nobody. A
 // section with no link has not moved yet: its entries come first and the file's follow —
 // so an anchor sealed against the section keeps its number when a step starts the file
 // before the move, and migrate joins the two in that order. `body` is the section's raw
 // line span (0-based, end exclusive) and `linkAt` the link lines' indexes in it, for the
 // move to take out exactly those and keep every other line.
-export function changeLogOf (taskText, taskPath, logText, logPath) {
-  const lines = visibleMarkdownLines(taskText, taskPath)
+export function changeLogOf (taskText, specPath, logText, logPath) {
+  const lines = visibleMarkdownLines(taskText, specPath)
   const raw = splitLines(taskText).map(nfc)              // the same lines, nothing blanked
   const range = sectionRange(lines, 'Change Log')
   const links = range === null ? [] : linkLines(lines, raw, range)
@@ -698,8 +679,8 @@ export function changeLogOf (taskText, taskPath, logText, logPath) {
 }
 
 export function changeLogBlocks (P, target, taskText = null) {
-  const taskPath = P.taskPath(target)
+  const specPath = P.specPath(target)
   const logPath = P.changelogPath(target)
-  return changeLogOf(taskText ?? P.read(taskPath) ?? '', taskPath, P.read(logPath), logPath)
+  return changeLogOf(taskText ?? P.read(specPath) ?? '', specPath, P.read(logPath), logPath)
 }
 

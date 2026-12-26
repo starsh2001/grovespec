@@ -3,8 +3,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createHash } from 'node:crypto'
-import { cfgValue, findWaves, itemStuck, sectionsOf, badTreeLines, treeStrictProblems, pipes, langValue, topValue, listItemCount, listItems, itemValue, splitLines, flowListKeys, strictYamlProblems, MUST_FIX_CATEGORIES, RECORD_CATEGORIES, LEGACY_GRADE_FIELDS, completionProblems, frontmatterBoundaryProblem, readabilityFindings, changeLogReadability, nodeSize } from './core.mjs'
-import { Project, treeGateMsg, treeSkill, scriptDir, FORMAT, bundleIgnoreState, BUNDLE_IGNORE, BUNDLE_IGNORE_TEMPLATE } from './project.mjs'
+import { cfgValue, findWaves, itemStuck, sectionsOf, badTreeLines, treeStrictProblems, pipes, langValue, topValue, listItemCount, listItems, itemValue, splitLines, flowListKeys, strictYamlProblems, MUST_FIX_CATEGORIES, RECORD_CATEGORIES, LEGACY_GRADE_FIELDS, completionProblems, frontmatterBoundaryProblem, readabilityFindings, changeLogReadability, nodeSize, isNodeId, commitNode } from './core.mjs'
+import { Project, treeGateMsg, treeSkill, scriptDir, bundleIgnoreState, BUNDLE_IGNORE, BUNDLE_IGNORE_TEMPLATE } from './project.mjs'
 import { treeDigest } from './cmd-pin.mjs'
 import { lastTest } from './cmd-approve.mjs'
 import { git, repoState, ignoredState, ignoredUnder, shallowState, showPrefix, ancestorState, canonicalOidState, dirtyResultSubject, resultSealBreach, idLog, touched, trackedPaths, nestedProjects, allSubjects, allTouchedPaths, gitFailure } from './git.mjs'
@@ -15,7 +15,7 @@ import { retroOwed } from './cmd-retro.mjs'
 import { hotfixState, driftNodes, freshSignals } from './cmd-fresh.mjs'
 import { packageState, LIVE } from './packages.mjs'
 import { packageModels, packageEntries } from './cmd-package.mjs'
-import { packageQueue, parkedWork } from './cmd-next.mjs'
+import { packageQueue, parkedWork, nextAnswer } from './cmd-next.mjs'
 import { stepMark } from './cmd-claim.mjs'
 import { sharedContext, readState, writeState, withSharedLock, STATE_REMEDY } from './shared.mjs'
 
@@ -31,15 +31,15 @@ const hasTop = (text, key) => splitLines(text).some(line => new RegExp(`^${key}[
 // read as "all checks passed". tests/doccheck.sh pins this list against the schema-key
 // call sites in both directions — a new key that skips the preflight fails the suite.
 export const SCHEMA_KEYS = [
-  'task.fm.required', 'task.fm.enum.role', 'task.fm.enum.status', 'task.fm.enum.origin',
-  'task.sections', 'review.fm.required', 'review.enum.status', 'review.enum.target_type',
+  'spec.fm.required', 'spec.fm.enum.role', 'spec.fm.enum.status', 'spec.fm.enum.origin',
+  'spec.sections', 'review.fm.required', 'review.enum.status', 'review.enum.target_type',
   'review.enum.level', 'review.enum.approved_by', 'review.enum.item_phase',
   'round.fm.required', 'round.fm.optional',
   'finding.fm.required',
   'finding.enum.kind', 'finding.enum.category',
   'brief.fm.required', 'brief.sections', 'conventions.sections',
   'read.item.max', 'read.paragraph.max', 'read.lede.max', 'read.jargon',
-  'node.contract.max', 'node.ac.max'
+  'node.contract.max', 'node.ac.max', 'code.file.max'
 ]
 
 // The config keys with a closed set of values (written by init — grovespec-init
@@ -48,7 +48,7 @@ const CONFIG_ENUMS = {
   'disposition.ask': ['decisions', 'details', 'auto'],
   'disposition.found': ['record', 'related', 'proactive'],
   'disposition.rigor': ['light', 'balanced', 'thorough'],
-  profile: ['web-service', 'cli', 'library']
+  profile: ['web-service', 'game', 'native-app', 'library', 'sdk', 'cli']
 }
 
 // A number the schema does not carry is a limit nobody agreed to — refuse to invent
@@ -65,12 +65,12 @@ export function cmdValidate (P) {
   let problems = 0
   const prob = m => { say(`  ${m}`); problems++ }
   const untrackedGates = []          // a notice, printed at the end — never a problem
-  const readNotices = []             // readability of sealed (approved+) or done nodes — same
+  const readNotices = []             // readability of built nodes — same
   const yamlNotices = []             // gate-record spots strict YAML can't read (or grovespec can't see) — same
   const ignoredOwn = []              // GroveSpec files git ignores — same
   const streakNotices = []           // a running cycle with a lower find_streak than config — same
   const sizeNotices = []             // a node grown past the split limit (node.*.max) — same
-  const unmovedLogs = []             // Tasks whose Change Log has not moved to its own file — ONE notice line
+  const unmovedLogs = []             // specs whose Change Log has not moved to its own file — ONE notice line
 
   // A schema key that resolves to nothing turns its checks OFF, not green — the
   // `for` loop it feeds runs zero times and the run stays clean. A renamed or lost
@@ -87,12 +87,8 @@ export function cmdValidate (P) {
   // The preflight: every key, before any artifact decides which ones get touched.
   for (const k of SCHEMA_KEYS) schList(k)
 
-  // A stamp this runtime cannot read is refused at the dispatcher (project.mjs
-  // versionRefusal) — every command, not just this one. What remains here is the
-  // pre-versioning install: same format, no stamp, so it is advised, never refused.
-  if (P.configText !== '' && topValue(P.configText, 'version') === '') {
-    prob(`${P.configPath}  no version: line — pre-versioning install; add 'version: ${FORMAT}' (the format this runtime reads)`)
-  }
+  // A stamp this runtime cannot read — a pre-versioning install included, which reads as
+  // format 1 — is refused at the dispatcher (project.mjs versionRefusal), every command.
   for (const m of P.pathProblems) prob(`${P.configPath}  ${m}`)
   for (const m of P.duplicateKeyProblems()) prob(m)
   for (const m of P.frontmatterProblems()) prob(m)
@@ -107,8 +103,8 @@ export function cmdValidate (P) {
     }
   }
 
-  // --- per task file ---
-  for (const f of P.taskFiles()) {
+  // --- per spec file ---
+  for (const f of P.specFiles()) {
     const tid = P.tidOf(f)
     const taskText = P.read(f) ?? ''
     // One boundary diagnostic is enough. Without a closing fence every body field
@@ -119,31 +115,33 @@ export function cmdValidate (P) {
       if (!(e instanceof SourceEvidenceError)) throw e
       prob(e.message)
     }
-    for (const k of schList('task.fm.required')) {
+    for (const k of schList('spec.fm.required')) {
       if (P.fm(f, k) === '') prob(`${f}  frontmatter '${k}' missing`)
     }
     if (P.fm(f, 'id') !== tid) prob(`${f}  id '${P.fm(f, 'id')}' != filename '${tid}' → set id to ${tid}`)
     let v = P.fm(f, 'role')
-    if (v !== '' && !schList('task.fm.enum.role').includes(v)) prob(`${f}  role '${v}' invalid → use ${P.sch('task.fm.enum.role')}`)
+    if (v !== '' && !schList('spec.fm.enum.role').includes(v)) prob(`${f}  role '${v}' invalid → use ${P.sch('spec.fm.enum.role')}`)
     v = P.fm(f, 'status')
-    if (v !== '' && !schList('task.fm.enum.status').includes(v)) {
+    if (v !== '' && !schList('spec.fm.enum.status').includes(v)) {
       // A v0.31.x node status: the project predates packages — one migration moves it, by hand never.
       const old = ['sketch', 'draft', 'approved', 'implemented', 'reviewed', 'fixed', 'done'].includes(v)
-      prob(`${f}  status '${v}' invalid → use ${P.sch('task.fm.enum.status')}${old ? ' (a v0.31.x status — run grovespec migrate packages, between steps)' : ''}`)
+      prob(`${f}  status '${v}' invalid → use ${P.sch('spec.fm.enum.status')}${old ? ' (a v0.31.x status — run grovespec migrate packages, between steps)' : ''}`)
     }
     v = P.fm(f, 'tdd')
     if (v === 'true') { /* ok */ } else if (v === 'false') {
       if (P.fm(f, 'tdd_skip_reason') === '') prob(`${f}  tdd:false requires tdd_skip_reason`)
     } else prob(`${f}  tdd '${v}' must be true|false`)
     v = P.fm(f, 'origin')
-    if (v !== '' && !schList('task.fm.enum.origin').includes(v)) prob(`${f}  origin '${v}' invalid → use ${P.sch('task.fm.enum.origin')}`)
-    const want = schList('task.sections').join('\n')
-    const got = sectionsOf(P.read(f) ?? '').join('\n')
-    if (want !== got) prob(`${f}  sections mismatch → need (in order): ${P.sch('task.sections')}`)
+    if (v !== '' && !schList('spec.fm.enum.origin').includes(v)) prob(`${f}  origin '${v}' invalid → use ${P.sch('spec.fm.enum.origin')}`)
+    // A `## Subtasks` checklist an older spec carries is read by nothing — the steps of the work
+    // are the package's works — so it is let stand wherever it is (GroveSpec 1.0 dropped it).
+    const want = schList('spec.sections').join('\n')
+    const got = sectionsOf(P.read(f) ?? '').filter(s => s !== 'Subtasks').join('\n')
+    if (want !== got) prob(`${f}  sections mismatch → need (in order): ${P.sch('spec.sections')}`)
 
     // How it reads to a PERSON in a renderer (FORMATS.md "How it reads when rendered").
-    // A `done` node's bytes are historical — its gates are decided and nothing is going
-    // to rewrite them — so those report as a notice; anything still being written must
+    // A `built` node's bytes are historical — nothing rewrites them until a package changes
+    // the node — so those report as a notice; anything still being written must
     // come out readable, and blocks. That line is what lets a project in flight take
     // this runtime without every already-shipped node failing on upgrade day.
     const itemMax = readLimit(P.sch('read.item.max'))
@@ -166,7 +164,7 @@ export function cmdValidate (P) {
         else readNotices.push(line)
       }
     }
-    // The Change Log is a file of its own (v0.28.0); the Task's section keeps its link.
+    // The Change Log is a file of its own (v0.28.0); the spec's section keeps its link.
     // Read the one way the anchors read it (source-evidence changeLogOf). A section with
     // no link has not moved yet — its entries are read first, the file's after, so it is
     // a notice even once a step has started the file; a section that links its file has
@@ -207,32 +205,32 @@ export function cmdValidate (P) {
     if (v !== '') {
       // The lenient parser quietly drops a malformed dependency — a dropped dependency
       // is a dependency nobody waits for, so the malformation itself must be an error.
-      if (!/^\[.*\]$/.test(v)) prob(`${f}  blocked_by '${v}' — write [] or [TASK-N, TASK-M]`)
+      if (!/^\[.*\]$/.test(v)) prob(`${f}  blocked_by '${v}' — write [] or [SPEC-N, SPEC-M]`)
       else {
         for (const tok of v.slice(1, -1).split(',').map(s => s.trim()).filter(s => s !== '')) {
-          if (!/^TASK-[0-9]+$/.test(tok)) prob(`${f}  blocked_by token '${tok}' is not a TASK-N id`)
+          if (!isNodeId(tok)) prob(`${f}  blocked_by token '${tok}' is not a SPEC-N id`)
         }
       }
     }
     for (const b of P.blockedIdsOf(f)) {
       if (b === tid) prob(`${f}  blocked_by includes itself (${b})`)
-      if (P.read(P.taskPath(b)) === null) prob(`${f}  blocked_by '${b}' has no task file`)
+      if (P.read(P.specPath(b)) === null) prob(`${f}  blocked_by '${b}' has no spec file`)
     }
   }
   // A Change Log file whose node is gone is the history of nothing — told, never blocking.
-  const orphanLogs = P.changelogFiles().filter(f => P.read(P.taskPath(P.tidOf(f))) === null)
+  const orphanLogs = P.changelogFiles().filter(f => P.read(P.specPath(P.tidOf(f))) === null)
 
   // --- tree.md line format + strict structure ---
-  for (const bad of badTreeLines(P.treeText())) prob(`${P.treePath}:${bad}  not a '- TASK-N' line`)
+  for (const bad of badTreeLines(P.treeText())) prob(`${P.treePath}:${bad}  not a '- SPEC-N' line`)
   for (const m of treeStrictProblems(P.treeText())) prob(`${P.treePath}:${m}`)
 
   // --- tree <-> files (orphans both ways) ---
   const ids = P.treeIds()
   for (const t of ids) {
-    if (P.read(P.taskPath(t)) === null) prob(`${P.treePath}  '${t}' has no task file (${P.taskPath(t)})`)
+    if (P.read(P.specPath(t)) === null) prob(`${P.treePath}  '${t}' has no spec file (${P.specPath(t)})`)
   }
-  for (const f of P.taskFiles()) {
-    if (!ids.includes(P.tidOf(f))) prob(`${f}  not in tree.md (orphan task)`)
+  for (const f of P.specFiles()) {
+    if (!ids.includes(P.tidOf(f))) prob(`${f}  not in tree.md (orphan spec)`)
   }
 
   // --- the record status against the packages (runtime-written, so a mismatch is a hand edit) ---
@@ -261,7 +259,7 @@ export function cmdValidate (P) {
   }
   const downEdge = new Set()
   for (const t of ids) {
-    const down = P.blockedIdsOf(P.taskPath(t)).filter(b => ancestorsOf(b).has(t))
+    const down = P.blockedIdsOf(P.specPath(t)).filter(b => ancestorsOf(b).has(t))
     if (!down.length) continue
     for (const b of down) downEdge.add(`${t}>${b}`)
     const what = down.length === 1 ? `its own descendant ${down[0]}` : `${down.length} of its own descendants (${down.join(', ')})`
@@ -276,7 +274,7 @@ export function cmdValidate (P) {
     let progress = false
     for (const t of ids) {
       if (resolved.has(t)) continue
-      const waits = P.blockedIdsOf(P.taskPath(t)).filter(b => !downEdge.has(`${t}>${b}`))
+      const waits = P.blockedIdsOf(P.specPath(t)).filter(b => !downEdge.has(`${t}>${b}`))
       const p = P.parentOf(t)
       if (p !== '') waits.push(p)
       if (waits.every(b => resolved.has(b))) { resolved.add(t); progress = true }
@@ -287,7 +285,7 @@ export function cmdValidate (P) {
   // in, a cycle near the root would otherwise name its whole subtree as cyclic.
   const left = ids.filter(t => !resolved.has(t))
   const waitsLeft = t => {
-    const w = P.blockedIdsOf(P.taskPath(t)).filter(b => !downEdge.has(`${t}>${b}`))
+    const w = P.blockedIdsOf(P.specPath(t)).filter(b => !downEdge.has(`${t}>${b}`))
     const p = P.parentOf(t)
     if (p !== '') w.push(p)
     return w.filter(b => left.includes(b))
@@ -316,9 +314,9 @@ export function cmdValidate (P) {
   for (const rf of P.reviewFiles()) {
     const text = P.read(rf) ?? ''
     const base = rf.slice(rf.lastIndexOf('/') + 1)
-    // Node gate records (TASK-N.verify|review.yaml) are history since the package gate —
+    // Node gate records (SPEC-N.verify|review.yaml) are history since the package gate —
     // kept, never read as current evidence (redesign phase 2).
-    if (/^TASK-[0-9]+\.(verify|review)\.yaml$/.test(base) || /^TASK-[0-9]+\./.test(base)) continue
+    if (/^(?:SPEC|TASK)-[0-9]+\.(verify|review)\.yaml$/.test(base) || /^(?:SPEC|TASK)-[0-9]+\./.test(base)) continue
     const m = base.match(/^(WP-[0-9]+)\.review\.yaml$/)
     let expTarget = null; let expType = null
     if (base === 'tree.verify.yaml') { expTarget = rel(P.treePath); expType = 'tree' }
@@ -384,7 +382,7 @@ export function cmdValidate (P) {
     // stop: `next` refuses to take the gate and the auto loop ends, while the real next
     // step (fix the open issues) was available all along. Measured — a review wrote
     // `escalated` at round 3 of 15 because judge had confirmed defects, which is the
-    // ordinary `reviewed` + `open_issues` → `grovespec-fix` path.
+    // ordinary `in-progress` + `open_issues` → `grovespec-fix` path.
     if (topValue(text, 'status') === 'escalated') {
       const w = findWaves(text); const mx = Number(topValue(text, 'max_rounds'))
       // `w < mx`, not `<=`: spending the budget exactly is the legitimate escalation.
@@ -392,7 +390,7 @@ export function cmdValidate (P) {
         const oldCount = Number(topValue(text, 'round')) >= mx
           ? ` (it escalated under the old count, which spent the budget on fix passes too — set status back to ${targetType === 'result' ? 'in-progress and carry on with the review' : 'in-progress and carry on'})`
           : ''
-        prob(`${rf}  status: escalated after ${w} find wave(s) of max_rounds ${mx}, and no item failed its confirmation twice in a row — escalation means find spent its budget or one fix does not converge${oldCount}. Confirmed defects are '${targetType === 'result' ? 'reviewed' : 'in-progress'}' + open_issues (→ ${targetType === 'result' ? 'grovespec-fix' : 'the fix phase of this cycle'}); raise max_rounds only by naming what the next find wave would learn`)
+        prob(`${rf}  status: escalated after ${w} find wave(s) of max_rounds ${mx}, and no item failed its confirmation twice in a row — escalation means find spent its budget or one fix does not converge${oldCount}. Confirmed defects are 'in-progress' + open_issues${targetType === 'result' ? ' (→ grovespec-fix)' : ''}; raise max_rounds only by naming what the next find wave would learn`)
       }
     }
     v = topValue(text, 'approved_by')
@@ -407,7 +405,7 @@ export function cmdValidate (P) {
       } else {
         try {
           if (scopeSeal !== sourceScopeDigest(P)) {
-            prob(`${rf}  Task ref assignments changed after the tree pin — source_scope_digest mismatch; re-run the tree gate`)
+            prob(`${rf}  spec ref assignments changed after the tree pin — source_scope_digest mismatch; re-run the tree gate`)
           }
         } catch (e) {
           if (!(e instanceof SourceEvidenceError)) throw e
@@ -438,7 +436,7 @@ export function cmdValidate (P) {
     if (expType === 'tree' && topValue(text, 'approved_by') === 'pending' &&
         (hasTop(text, 'tree_digest') || hasTop(text, 'source_scope_digest')) &&
         !hasEvidenceMode && !hasEvidenceSeal) {
-      prob(`${rf}  pending legacy tree seal has no tree evidence for the reviewed brief/Tasks/code — restart the tree gate`)
+      prob(`${rf}  pending legacy tree seal has no tree evidence for the reviewed brief/specs/code — restart the tree gate`)
     }
     if (hasEvidenceMode || hasEvidenceSeal) {
       const unsealedCycleMarker = expType === 'tree' && hasEvidenceMode && !hasEvidenceSeal &&
@@ -469,7 +467,7 @@ export function cmdValidate (P) {
 
     // --- the category lanes, enforced ---
     // Every confirmed finding states its category, and the lane follows it mechanically:
-    // a must-fix category blocks (open_issues), a record category never does (followups).
+    // a must-fix category blocks (open_issues), a record category never does (an issue).
     // This replaced the severity ladder + gate arithmetic (2026-09-21 user decision):
     // "how serious does this look?" was re-answered every round and drifted — a test gap
     // rode a mechanism ruling into mandatory fixes for rounds; "which of these seven is
@@ -497,22 +495,17 @@ export function cmdValidate (P) {
           if (seen) prob(`${at}  family '${family}' duplicates ${seen} — the same hole re-shown through a new path is one finding; merge it`)
           else seenFamilies.set(family, tag)
         }
-        if (kind === 'concern' && key === 'open_issues') {
-          prob(`${at}  kind 'concern' cannot block a gate → move it to followups`)
-        } else if (kind === 'contract-gap' && key === 'open_issues' && targetType === 'result') {
+        if (kind === 'concern') {
+          prob(`${at}  kind 'concern' cannot block a gate → what a review records outside the must-fix list is an issue (grovespec issue add)`)
+        } else if (kind === 'contract-gap' && targetType === 'result') {
           prob(`${at}  result reviews may block only on kind 'defect' → a spec/contract issue is an issue (grovespec issue add), or this package's own spec change`)
-        } else if (kind === 'defect' && key === 'followups' && !RECORD_CATEGORIES.includes(cat)) {
-          // kind owns the LOCATION of the flaw; category decides the HANDLING. A defect
-          // in a record category (a real but harmless slip in current code — a label
-          // typo) is recorded here like any record item; a must-fix defect never parks.
-          prob(`${at}  a defect parks in followups only in a record category (improvement · harmless-bug) → a must-fix defect belongs in open_issues, a settled one in adjudications`)
         }
         // Era split. A legacy-shaped finding (pre-0.13 grade fields, no category) stays
         // readable on a decided record; on an in-progress one it must be reclassified —
         // never bulk-translated (an old should-fix is not automatically must-fix).
         const legacy = LEGACY_GRADE_FIELDS.some(k => field(it, k) !== '')
         if (cat === '' && legacy) {
-          if (undecided) prob(`${at}  pre-0.13 grade fields on an in-progress record — reclassify it by category (reviewers.md §Categories): a current must-fix stays here with category + condition + impact; the rest moves to followups (improvement · harmless-bug) or adjudications`)
+          if (undecided) prob(`${at}  pre-0.13 grade fields on an in-progress record — reclassify it by category (reviewers.md §Categories): a current must-fix stays here with category + condition + impact; the rest becomes an issue (grovespec issue add) or an adjudication`)
           return
         }
         for (const k of schList('finding.fm.required')) {
@@ -520,11 +513,8 @@ export function cmdValidate (P) {
         }
         if (cat !== '' && !cats.includes(cat)) prob(`${at}  category '${cat}' invalid → use ${P.sch('finding.enum.category')}`)
         if (cat !== '' && legacy) prob(`${at}  carries both category and pre-0.13 grade fields — one classification per finding; drop the legacy fields`)
-        if (key === 'open_issues' && RECORD_CATEGORIES.includes(cat)) {
-          prob(`${at}  category '${cat}' is record-only — it never blocks a gate; move it to followups`)
-        }
-        if (key === 'followups' && MUST_FIX_CATEGORIES.includes(cat) && kind !== 'contract-gap') {
-          prob(`${at}  a must-fix category parks in followups only as kind 'contract-gap' (a real problem routed to revise/verify) — otherwise it belongs in open_issues`)
+        if (RECORD_CATEGORIES.includes(cat)) {
+          prob(`${at}  category '${cat}' is record-only — it never blocks a gate; what a review records outside the must-fix list is an issue (grovespec issue add)`)
         }
         if (kind === 'concern' && cat !== '' && !RECORD_CATEGORIES.includes(cat)) {
           prob(`${at}  kind 'concern' takes a record category (improvement · harmless-bug) — concerns are notes, never blockers`)
@@ -570,7 +560,7 @@ export function cmdValidate (P) {
 
     // --- rounds: the countable result, not the narrative ---
     // Left unbounded, `note` became where the story actually lived — block scalars of
-    // 20-40 lines per round, 394 lines of them in one node (timelog-3 TASK-2.review.yaml),
+    // 20-40 lines per round, 394 lines of them in one node (timelog-3 SPEC-2.review.yaml),
     // carried by every later cold round that reads this file. The reasoning has a home
     // (<id>.round<N>.brief.md · .plan.md · .confirm.md — the result gate's own files as
     // <id>.review.round<N>.*, so a review round never overwrites the brief a spec seal
@@ -667,13 +657,13 @@ export function cmdValidate (P) {
   if (repo) {
     const ig = ignoredState(P.root)
     if (ig === 'broken') prob('git check-ignore did not answer — whether this project is gateable is unread; an unread check is not a passed one')
-    else if (ig === 'yes') prob('this project sits inside a git repository that ignores it — no TASK- commit of this code can exist there, so result gates would bind to an unrelated history. Give the project its own repository (git init)')
+    else if (ig === 'yes') prob('this project sits inside a git repository that ignores it — no SPEC- commit of this code can exist there, so result gates would bind to an unrelated history. Give the project its own repository (git init)')
   }
   // --- a PASSED gate's evidence, still outside git ---
   // A record git never tracked is evidence only until someone cleans the tree: the gate
   // passed, and WHAT it passed on is then unrecoverable. Measured — two records carried
   // their nodes through a gate and stayed untracked for the rest of the run (timelog-3:
-  // TASK-7.review.yaml · TASK-8.verify.yaml, both still untracked at run's end).
+  // SPEC-7.review.yaml · SPEC-8.verify.yaml, both still untracked at run's end).
   //
   // A NOTICE, not a problem — and that is the whole design of it. A record is born
   // untracked and every gate passes before anything stages it, so a check that FAILS here
@@ -715,7 +705,7 @@ export function cmdValidate (P) {
   // is visibly not ignored — the whole-project case and an unanswering git are named above.
   if (repo && ignoredState(P.root) === 'no') {
     const relp = p => p.startsWith(`${P.root}/`) ? p.slice(P.root.length + 1).replace(/\/+$/, '') : null
-    const own = ['.grovespec', ...[P.tasksDir, P.treePath, P.briefPath, P.convPath, P.refDir, P.issuesDir, P.packagesDir, P.findingsPath, P.restructuringPath, P.requestsPath, P.reviewDir]
+    const own = ['.grovespec', ...[P.specsDir, P.treePath, P.briefPath, P.convPath, P.refDir, P.issuesDir, P.packagesDir, P.findingsPath, P.restructuringPath, P.requestsPath, P.reviewDir]
       .map(relp).filter(p => p !== null && p !== '')]
     for (const tree of ['.claude', '.agents']) if (existsSync(`${P.root}/${tree}/skills`)) own.push(`${tree}/skills/grovespec-*`)
     const ig = ignoredUnder(P.root, [...new Set(own)])
@@ -723,7 +713,7 @@ export function cmdValidate (P) {
     else ignoredOwn.push(...ig.filter(f => f !== '.grovespec/run.lock' && !/\.tmp-[0-9]+$/.test(f)))
   }
 
-  // Catalog rows whose Location reads as prose are skipped by every reader, so no Task can
+  // Catalog rows whose Location reads as prose are skipped by every reader, so no spec can
   // cite them — and nothing said so: one project's whole regulation was indexed that way
   // ("Part 2 Article 8 (L636~L758)") while validate stayed green (v0.23.0).
   let skippedRows = null
@@ -770,7 +760,7 @@ export function cmdValidate (P) {
     if (relProj !== null && pfx === null) {
       prob('git rev-parse --show-prefix failed — tdd evidence is unread; an unread check is not a passed one')
     }
-    // THIS project's `TASK-N:` commits (git.mjs idLog): a sibling project's same-numbered node
+    // THIS project's `SPEC-N:` commits (git.mjs idLog): a sibling project's same-numbered node
     // was counted as this node's tdd evidence (external re-review 2026-12-15, F5 class).
     const history = (relTests !== null && sState === 'full') ? idLog(P) : null
     if (relTests !== null && sState === 'full' && history === null) {
@@ -778,8 +768,8 @@ export function cmdValidate (P) {
     } else if (history !== null) {
       const byTask = new Map()
       for (const c of history) {
-        const m = c.s.match(/^(TASK-[0-9]+): /)
-        if (m) { if (!byTask.has(m[1])) byTask.set(m[1], []); byTask.get(m[1]).push(c.h) }
+        const m = commitNode(c.s)
+        if (m) { if (!byTask.has(m)) byTask.set(m, []); byTask.get(m).push(c.h) }
       }
       for (const t of ids) {
         if (P.statusOf(t) !== 'built' || P.fmOf(t, 'tdd') !== 'true') continue
@@ -830,7 +820,7 @@ export function cmdValidate (P) {
 
   // What this run actually looked at — so "I did not look" (a wrong path, an empty
   // tasks dir) can never read as "I looked and found nothing".
-  say(`examined: tasks ${P.taskFiles().length} · tree nodes ${ids.length} · packages ${pst.packages.length} · review files ${P.reviewFiles().length}`)
+  say(`examined: specs ${P.specFiles().length} · tree nodes ${ids.length} · packages ${pst.packages.length} · review files ${P.reviewFiles().length}`)
   // A notice, not a problem: an auto-taken gate is a legitimate state, but it is never
   // allowed to look like a human-taken one — so every run says how many are outstanding.
   const unratified = pst.packages.filter(pk => P.unratified(pk.id)).map(pk => pk.id)
@@ -860,25 +850,25 @@ export function cmdValidate (P) {
     say(`notice: ${streakNotices.length} running cycle(s) with a lower find_streak than the project's config:`)
     for (const m of streakNotices) say(`  ${m}`)
   }
-  if (skippedRows?.broken) say(`notice: the ref catalog cannot be read — ${skippedRows.broken}; every spec verify that cites a ref refuses until it is repaired`)
+  if (skippedRows?.broken) say(`notice: the ref catalog cannot be read — ${skippedRows.broken}; pin tree and approve tree refuse until it is repaired`)
   else if (skippedRows?.skipped.length) {
     const sk = skippedRows.skipped
     const shown = sk.slice(0, 3).map(r => `:${r.n} '${r.location}'`).join(', ')
-    say(`notice: ${sk.length} row(s) of ${skippedRows.path.slice(P.root.length + 1)} have a Location that is not a coordinate, so no Task can cite them — write a numbered heading (4, 5.4) or a line range (L636-758) there; the Topic column carries the label: ${shown}${sk.length > 3 ? ` (+${sk.length - 3} more)` : ''}`)
+    say(`notice: ${sk.length} row(s) of ${skippedRows.path.slice(P.root.length + 1)} have a Location that is not a coordinate, so no spec can cite them — write a numbered heading (4, 5.4) or a line range (L636-758) there; the Topic column carries the label: ${shown}${sk.length > 3 ? ` (+${sk.length - 3} more)` : ''}`)
   }
   if (readNotices.length) {
-    say(`notice: ${readNotices.length} sealed or done node(s) not yet in the reading rules — a person opening these meets a wall of text. Not blocking (the spec is sealed, or its gates are decided); tidy each the next time it opens at draft:`)
+    say(`notice: ${readNotices.length} built node(s) not yet in the reading rules — a person opening these meets a wall of text. Not blocking (a built spec is history until a package changes it); tidy each when a package next changes it:`)
     for (const m of readNotices) say(`  ${m}`)
   }
   if (unmovedLogs.length) {
-    say(`notice: ${unmovedLogs.length} Task file(s) still hold their Change Log inside the Task — since v0.28.0 it is a file of its own, out of the Task every step and reviewer reads whole; 'grovespec migrate changelog' moves them once, between steps (then commit what it moved)`)
+    say(`notice: ${unmovedLogs.length} spec file(s) still hold their Change Log inside the spec — since v0.28.0 it is a file of its own, out of the spec every step and reviewer reads whole; 'grovespec migrate changelog' moves them once, between steps (then commit what it moved)`)
   }
   if (sizeNotices.length) {
     say(`notice: ${sizeNotices.length} node(s) grown past the split limit — not blocking; the next step that changes one splits it into children instead of adding to it, the person deciding at the tree gate:`)
     for (const m of sizeNotices) say(`  ${m}`)
   }
   if (orphanLogs.length) {
-    say(`notice: ${orphanLogs.length} Change Log file(s) whose node has no Task file — the history of nothing; delete each, or restore its Task: ${orphanLogs.join(', ')}`)
+    say(`notice: ${orphanLogs.length} Change Log file(s) whose node has no spec file — the history of nothing; delete each, or restore its spec: ${orphanLogs.join(', ')}`)
   }
   if (yamlNotices.length) {
     say(`notice: ${yamlNotices.length} spot(s) in gate records that strict YAML cannot read, or that grovespec's own line readers cannot see — an outside YAML consumer (a dashboard, js-yaml) fails or drops the block, and a broken list shape hides its items from every per-item check here, so a settled finding can re-fire. Each line says its own repair:`)
@@ -984,7 +974,9 @@ export function cmdStatus (P, json = false) {
       retro: { owed: retro.owed, n: retro.n, anchor: retro.anchor, adopted: retro.adopted ?? null, broken: retro.broken },
       hotfixes: { owed: hf.owed.map(c => ({ commit: c.h, subject: c.s })), broken: hf.broken },
       backlog: m.backlog,
-      planDue: m.planDue
+      planDue: m.planDue,
+      // `grovespec next`'s own answer (ask mode) — a program shows this, never re-derives it.
+      next: nextAnswer(P, false)
     }, null, 2))
     return 0
   }
@@ -1010,7 +1002,7 @@ export function cmdStatus (P, json = false) {
   if (m.backlog.routed) say(`routed must-fix: ${m.backlog.routed} — real defects parked in legacy gate records, each waiting on the next plan (grovespec followups lists them first)`)
   if (m.unratified.length) say(`taken by the machine on the cold verdict, not yet ratified by you (${m.unratified.length}): ${m.unratified.join(', ')} — grovespec ratify <id>… records your own look`)
   if (hf.broken !== null) say(`! hotfix ledger unreadable (${hf.broken})`)
-  else if (hf.owed.length) say(`hotfix owes its alignment (${hf.owed.length}): ${hf.owed.map(c => `${c.h.slice(0, 7)} "${c.s.slice('hotfix: '.length)}"`).join(' · ')} — next routes it ahead of package work (grovespec-revise §D)`)
+  else if (hf.owed.length) say(`hotfix owes its alignment (${hf.owed.length}): ${hf.owed.map(c => `${c.h.slice(0, 7)} "${c.s.slice('hotfix: '.length)}"`).join(' · ')} — next routes it ahead of package work (grovespec-revise §C)`)
   if (m.gate) { say(`next: tree → ${treeSkill(P.treeGateKind())} (the ${P.treeGateKind() === 'fidelity' ? 'survey fidelity' : 'decomposition'} gate)`); return 0 }
   const nexts = m.queue.filter(q => q.why === null).map(q => `${q.p.id} ${q.step}`)
   if (nexts.length) say(`next: ${nexts.join(' · ')}`)
@@ -1057,7 +1049,7 @@ export function cmdFollowups (P, n = '') {
   // it — read when that node is grown or implemented, which is when such a note can still
   // change what gets built. Before this, a note naming another node waited for a plan.
   if (n !== '') {
-    if (!/^TASK-[0-9]+$/.test(n)) { say('usage: grovespec followups [TASK-N]'); return 2 }
+    if (!/^SPEC-[0-9]+$/.test(n)) { say('usage: grovespec followups [SPEC-N]'); return 2 }
     const names = new RegExp(`\\b${n}\\b`)
     const mine = all.filter(f => f.tid === n || names.test(f.text))
     if (!mine.length) { say(`no followups name ${n}`); return 0 }
@@ -1100,15 +1092,15 @@ export function cmdFollowups (P, n = '') {
 // ===================== check (what can be worked, and where a node stands) =====================
 //   check            the packages that can be worked now
 //   check WP-N       can this package be worked now — and if not, what it waits for
-//   check TASK-N     the node's record status and the package that holds it
+//   check SPEC-N     the node's record status and the package that holds it
 export function cmdCheck (P, n) {
-  if (/^TASK-[0-9]+$/.test(n)) {
-    if (P.read(P.taskPath(n)) === null) { say(`✗ ${n}: no task file`); return 2 }
+  if (/^SPEC-[0-9]+$/.test(n)) {
+    if (P.read(P.specPath(n)) === null) { say(`✗ ${n}: no spec file`); return 2 }
     const p = packageState(P).of(n)
     say(`${n} ${P.statusOf(n)}${p === null ? (P.statusOf(n) === 'planned' ? ' — in no package yet (grovespec-plan puts it in one)' : '') : ` — in ${p.id} (${p.status})`}`)
     return 0
   }
-  if (n !== '' && !/^WP-[0-9]+$/.test(n)) { say('usage: grovespec check [TASK-N|WP-N]'); return 2 }
+  if (n !== '' && !/^WP-[0-9]+$/.test(n)) { say('usage: grovespec check [SPEC-N|WP-N]'); return 2 }
   if (P.treeGatePending()) {
     say(n === '' ? `✗ ${treeGateMsg(P)}` : `✗ ${n}: ${treeGateMsg(P)}`)
     return 1
@@ -1200,13 +1192,34 @@ const INTERVIEW = [
     ]
   },
   {
-    question: '**어떤 종류의 프로그램을 만드나요?**\n\n종류에 따라 GroveSpec의 표준 폴더 구조가 정해져요. 기능별 코드, 그 코드를 따라가는 테스트, 문서 · 리소스 · 스크립트를 둘 자리가 프로젝트마다 달라지지 않게 하려는 거예요.\n\n- **바꿀 수 있어요:** 다르게 두고 싶은 부분을 말씀하시면 그 차이만 기록해요.\n- **새 프로젝트에서만 물어요:** 이미 코드가 있으면 지금 구조를 그대로 따라요.\n\n**어떤 구조로 시작할까요?**',
+    question: '**누가 쓰는 프로그램인가요?**\n\n종류에 따라 GroveSpec이 권하는 폴더 구조, 처음에 여쭤볼 질문, 권장 작업 순서가 정해져요. 엔진이나 프레임워크가 만드는 폴더 안쪽은 그 도구의 규칙을 그대로 따르고, GroveSpec은 그 바깥(문서 · 리소스 · 테스트 · 스크립트 · 배포 설정)의 자리만 권해요.\n\n- **바꿀 수 있어요:** 다르게 두고 싶은 부분을 말씀하시면 그 차이만 기록해요.\n- **새 프로젝트에서만 물어요:** 이미 코드가 있으면 지금 구조를 그대로 따라요.\n\n**어느 쪽인가요?**',
     header: '구조',
     multiSelect: false,
     options: [
-      { label: '웹 서비스', description: '브라우저나 앱이 접속하는 서버 · 웹 앱. 기능 모듈, API 진입점, 화면, 정적 리소스, 배포 설정의 자리가 정해져 있음.' },
-      { label: '명령줄 도구', description: '터미널에서 실행하는 프로그램. 명령별 모듈, 실행 진입점, 리소스, 패키징 설정의 자리가 정해져 있음.' },
+      { label: '사람이 직접 쓰는 것', description: '웹 서비스, 게임, 데스크톱 · 네이티브 앱처럼 사용자가 화면으로 쓰는 프로그램. 다음 질문에서 셋 중 하나를 고름.' },
+      { label: '개발자가 가져다 쓰는 것', description: '라이브러리, SDK, 명령줄 도구처럼 다른 개발자나 프로그램이 쓰는 것. 다음 질문에서 셋 중 하나를 고름.' },
+      { label: DELEGATE, description: '잘 모르겠으면 이것. 무엇을 만들지 정리하는 다음 단계(계획)에서 그 내용을 보고 고르고, 고른 이유를 한 줄로 알려 드림.' }
+    ]
+  },
+  {
+    question: '**어떤 프로그램인가요?**',
+    header: '종류',
+    multiSelect: false,
+    options: [
+      { label: '웹 서비스', description: '브라우저나 앱이 접속하는 서버 · 웹 앱. 기능 모듈, API 진입점, 화면, 배포 설정의 자리가 정해져 있음. 실제 서버에서 요청 하나가 끝까지 도는 뼈대부터 권함.' },
+      { label: '게임', description: '어떤 엔진이든. 엔진 폴더 옆에 원본 리소스 · 임시 리소스 · 문서 · 규칙 테스트의 자리가 정해져 있음. 그림 · 소리를 코드와 함께 계획하는 순서(프로토타입 → 리소스 계획 → 버티컬 슬라이스 …)를 권함.' },
+      { label: '데스크톱 · 네이티브 앱', description: '설치해서 쓰는 프로그램(창이 있는 앱 · 실행 파일). 화면과 로직을 나누는 구조와, 설치 파일 · 서명을 일찍 준비하는 순서를 권함.' },
+      { label: DELEGATE, description: '잘 모르겠으면 이것. 무엇을 만들지 정리하는 다음 단계(계획)에서 그 내용을 보고 고르고, 고른 이유를 한 줄로 알려 드림.' }
+    ]
+  },
+  {
+    question: '**어떤 것인가요?**',
+    header: '종류',
+    multiSelect: false,
+    options: [
       { label: '라이브러리', description: '다른 프로그램이 가져다 쓰는 코드 묶음. 공개 API와 내부 구현의 경계, 예제, 배포 패키지의 자리가 정해져 있음.' },
+      { label: 'SDK', description: '여러 언어 · 플랫폼으로 내보내는 개발 도구 묶음. 언어별 패키지, 샘플, API 문서의 자리와, 공개 API를 먼저 설계하는 순서를 권함.' },
+      { label: '명령줄 도구', description: '터미널에서 실행하는 프로그램. 명령별 모듈, 실행 진입점, 리소스, 패키징 설정의 자리가 정해져 있음.' },
       { label: DELEGATE, description: '잘 모르겠으면 이것. 무엇을 만들지 정리하는 다음 단계(계획)에서 그 내용을 보고 고르고, 고른 이유를 한 줄로 알려 드림.' }
     ]
   }
@@ -1337,8 +1350,8 @@ export function cmdVersion (P) {
 // ===================== id =====================
 // The next node id, derived — never improvised by the skill that needs one. It is the
 // highest number that leaves a trace anywhere this runtime can look: the current
-// tree · task files · gate records, plus — across ALL reachable refs, not just this
-// branch — every convention subject (`TASK-N: …`, `grow TASK-N: …`) and every task-file
+// tree · spec files · gate records, plus — across ALL reachable refs, not just this
+// branch — every convention subject (`SPEC-N: …`, `grow SPEC-N: …`) and every task-file
 // PATH any commit ever touched. A number that ever existed stays burned after its node
 // is merged away: reissued, it would hand the new node the dead node's commits (`diff`
 // collects by that prefix) and its stale records.
@@ -1356,14 +1369,14 @@ export function cmdVersion (P) {
 export function cmdId (P) {
   let hi = 0
   const seen = tid => {
-    const m = /^TASK-([0-9]+)$/.exec(tid)
+    const m = /^SPEC-([0-9]+)$/.exec(tid)
     if (m) hi = Math.max(hi, Number(m[1]))
   }
   for (const t of P.treeIds()) seen(t)
-  for (const f of P.taskFiles()) seen(P.tidOf(f))
+  for (const f of P.specFiles()) seen(P.tidOf(f))
   for (const f of P.reviewFiles()) {
-    const m = f.match(/\/(TASK-[0-9]+)\.(?:verify|review)\.yaml$/)
-    if (m) seen(m[1])
+    const m = f.match(/\/(?:SPEC|TASK)-([0-9]+)\.(?:verify|review)\.yaml$/)
+    if (m) seen(`SPEC-${m[1]}`)
   }
   const rs = repoState(P.root)
   if (rs === 'broken') {
@@ -1385,12 +1398,12 @@ export function cmdId (P) {
       return 2
     }
     for (const s of subjects) {
-      const m = /^(?:grow |verify |review |revise |approve |ratify )?(TASK-[0-9]+): /.exec(s)
-      if (m) seen(m[1])
+      const m = /^(?:grow |verify |review |revise |approve |ratify )?(?:SPEC|TASK)-([0-9]+): /.exec(s)
+      if (m) seen(`SPEC-${m[1]}`)
     }
     for (const p of paths) {
-      const m = /(?:^|\/)(TASK-[0-9]+)\.md$/.exec(p)
-      if (m) seen(m[1])
+      const m = /(?:^|\/)(?:SPEC|TASK)-([0-9]+)\.md$/.exec(p)
+      if (m) seen(`SPEC-${m[1]}`)
     }
     const ctx = sharedContext(P.root)
     if (ctx.state === 'broken') { say('cannot derive an id — git did not answer where the repository\'s shared state lives (git rev-parse --git-common-dir)'); return 2 }
@@ -1408,14 +1421,14 @@ export function cmdId (P) {
       floor = r.value.floor
     }
   }
-  say(`next id: TASK-${Math.max(hi, floor) + 1}`)
-  say(hi === 0 ? 'highest seen: none' : `highest seen: TASK-${hi}`)
+  say(`next id: SPEC-${Math.max(hi, floor) + 1}`)
+  say(hi === 0 ? 'highest seen: none' : `highest seen: SPEC-${hi}`)
   // Printed only when the floor, not the scan, decided the number — the ordinary single
   // checkout (id → write the node → id) never meets it, so its output is unchanged.
-  if (floor > hi) say(`already issued: ${floor === hi + 1 ? `TASK-${floor}` : `TASK-${hi + 1}…TASK-${floor}`} — by another worktree of this repository or an earlier id here, and not in this checkout yet; a number is never issued twice`)
+  if (floor > hi) say(`already issued: ${floor === hi + 1 ? `SPEC-${floor}` : `SPEC-${hi + 1}…SPEC-${floor}`} — by another worktree of this repository or an earlier id here, and not in this checkout yet; a number is never issued twice`)
   say(repo
-    ? 'looked at: tree · task files · gate records · every reachable commit (subjects + task-file paths). History no ref reaches — a deleted branch, a dropped commit — cannot be read by anything.'
-    : 'looked at: tree · task files · gate records. Not a git repository, so no history was scanned.')
+    ? 'looked at: tree · spec files · gate records · every reachable commit (subjects + spec-file paths, TASK-N included). History no ref reaches — a deleted branch, a dropped commit — cannot be read by anything.'
+    : 'looked at: tree · spec files · gate records. Not a git repository, so no history was scanned.')
   return 0
 }
 
@@ -1432,12 +1445,12 @@ function walkFiles (dir, out) {                      // sorted, depth-first — 
   }
 }
 export function cmdImpact (P, n) {
-  if (n === '') { say('usage: grovespec impact TASK-N'); return 2 }
-  if (P.read(P.taskPath(n)) === null) { say(`no such node: ${n}`); return 2 }
+  if (n === '') { say('usage: grovespec impact SPEC-N'); return 2 }
+  if (P.read(P.specPath(n)) === null) { say(`no such node: ${n}`); return 2 }
   say(`impact of a contract change on ${n} (${P.nameOf(n)}):`)
   say('  -- exact (depend on it) --')
   for (const c of P.childrenOf(n)) say(`  child     ${c}  ${P.nameOf(c)}`)
-  for (const f of P.taskFiles()) {
+  for (const f of P.specFiles()) {
     const tid = P.tidOf(f)
     for (const b of P.blockedIdsOf(f)) {
       if (b === n) say(`  consumer  ${tid}  ${P.nameOf(tid)}`)
@@ -1447,7 +1460,7 @@ export function cmdImpact (P, n) {
   const name = P.nameOf(n)
   const files = []
   walkFiles(P.srcDir, files)
-  walkFiles(P.tasksDir, files)
+  walkFiles(P.specsDir, files)
   for (const p of files) {
     if (p.endsWith(`/${n}.md`)) continue
     let t

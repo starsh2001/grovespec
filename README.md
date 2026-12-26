@@ -20,7 +20,7 @@ Working with *no* method has its own failure shape: every session starts from ze
 ```
 init (once: setup; brownfield also maps the code → fidelity gate)
   → plan #0 (intent → brief + invariants → the tree of planned nodes → packages) → tree gate
-  → per package:  start (scope) → build (spec · tests first · code) → review ⇄ fix → approve
+  → per package:  start (scope · behavior) → build (tests first · code) → review ⇄ fix → approve
   → every package closed → retro → plan #N (issues · hand-edits · new wants → packages) → …
   → revise anytime: a one-work package · a structural change · a hotfix, aligned after
 ```
@@ -29,19 +29,20 @@ init (once: setup; brownfield also maps the code → fidelity gate)
 - **A package is the only unit of work.** A request, an issue you picked, a hand edit's alignment, a contract change's reach: each becomes a package of the nodes it touches. The package file is a board's Epic; its works are the Stories.
 - **Checks where they pay.** The tree's decomposition is cold-reviewed once, before anything is built — is a feature missing, a node hiding a subtree, an actor unowned? (On existing code, the survey gets the same check: is the map an accurate photograph of the code?) Each package then gets **one** review: its tests mapped to the AC, and fresh-eyes reviewers reading only its diff — code and spec changes together — against the brief's cross-module invariants. Must-fix is two kinds only; everything else becomes an issue for you to pick later.
 - **Contract changes travel inside the package.** `grovespec impact` names the nodes that lean on a changed Contract, and the plan puts them in the same package — nothing reopens later.
-- **Milestones with stages.** Intent · prototype · main · release-readiness · quality — recommended in order, never forced. Each milestone ends with a retro: the whole suite and the product run once, and one cross-node look whose findings become issues.
+- **init → [main ⇄ release].** Every milestone is main work — prototype, feature, hardening, quality-up, cleanup — and ends with a retro: the whole suite and the product run once, and one cross-node look whose findings become issues. A closed package is posted once; a version (in-house · test · service) is made when you ask, after the checks its kind needs.
 
-## The eight skills
+## The nine skills
 
 | Skill | What it does |
 |---|---|
 | `grovespec-init` | Setup: the fixed interview → config. On existing code it *surveys* the codebase into an all-`built` mapped tree + issues, and runs the survey's **fidelity gate** (is the map accurate to the code?). It records what *is*. |
-| `grovespec-plan` | The planning pass. #0: draw out the intent → frozen intent record + brief with its invariants → the whole tree of planned nodes. #N: open issues · hand-edits · new wants → a disposition table you confirm. Both choose the milestone's stage and make the packages, and plan owns the **tree gate** (cold decomposition check + your approval). |
-| `grovespec-package` | Starts one package (its scope confirmed as your disposition says) and builds it: each member's spec first, tests first, code per node, one test run — then stops for review. |
+| `grovespec-plan` | The planning pass. #0: draw out the intent → frozen intent record + brief with its invariants → the whole tree of planned nodes. #N: open issues · hand-edits · new wants → a disposition table you confirm. Both order the milestone's work and make the packages, and plan owns the **tree gate** (cold decomposition check + your approval). |
+| `grovespec-package` | Starts one package (its scope confirmed as your disposition says), writes each member's spec before any code and shows you the behaviors it will build — a recommendation for each, your planning document first — then builds it: tests first, code per node, one test run — and reviews it in the same session. |
 | `grovespec-review` | The package's end gate: tests mapped to the AC, then a cold review of the package's diff only. A clean pass is sealed and taken on the record, which closes the package. |
 | `grovespec-fix` | Closes the review's must-fix items one at a time, each confirmed cold, then hands back to review. |
 | `grovespec-revise` | Changes what is built: a behavior change becomes a one-work package, a structural change re-runs the tree gate, a hotfix is built first and its spec aligned after. |
 | `grovespec-retro` | The milestone's closing look: the close run (suite + product, once — a failure becomes a package), then one cross-node review whose findings become issues. |
+| `grovespec-release` | Makes a version — in-house, test or service — when you ask: the checks its kind needs since the last one, small fixes in place, bigger work handed back to main, then the version recorded. |
 | `grovespec-next` | The driver: runs whichever step is due, once, and stops. |
 
 **`grovespec-next`** lets you keep going without tracking which package or which skill is next, or drive the build from a script. It carries no rules of its own. When nothing can proceed without you, its last line is `NOTHING_TO_WORK — <reason>`, which a queue runner or `@loop until=…` stops on.
@@ -55,8 +56,8 @@ docs/
   brief.md           direction · scope · risks (+ the cross-module invariants every review holds)
   tree.md            the node tree (ids only)
   conventions.md     glossary · common rules · the project's structure
-  tasks/TASK-N.md    one node each: refs · Overview · Requirements · Contract · AC · Subtasks · a link to its Change Log
-  tasks/changelog/   each node's Change Log, a file of its own (TASK-N.md)
+  specs/SPEC-N.md    one node each: refs · Overview · Requirements · Contract · AC · a link to its Change Log
+  specs/changelog/   each node's Change Log, a file of its own (SPEC-N.md)
   packages/WP-N.md   one work package each: goal · works · nodes · stage · model
   issues/ISSUE-N.md  the backlog, in a kanban board's issue format
   ref/               the frozen intent records (one per planning pass) + a location map that always points at current truth
@@ -64,7 +65,7 @@ docs/
   config.yaml         paths · dispositions · review settings · language
   schema              the format contract (machine SoT; FORMATS.md mirrors it)
   templates/          fill-in templates + FORMATS.md (the parser contract)
-  bin/grovespec.mjs   deterministic checks — validate · status · check · next · approve · reopen · ratify · diff · files · test · fresh · followups · issue · pin · id · claim · lang · locale · interview · hooks · uninstall · retro · migrate · package · impact · tree · version
+  bin/grovespec.mjs   deterministic checks — validate · status · check · next · approve · reopen · ratify · diff · files · test · fresh · followups · issue · pin · id · claim · lang · locale · interview · hooks · uninstall · retro · migrate · package · impact · tree · post · release · placeholders · version
   VERSION             the runtime bundle version — compare an install against this repo
 ```
 
@@ -86,32 +87,32 @@ GroveSpec ships the same skill bundle for Claude Code and Codex. To adopt it in 
 - **Done marks** — a package closed on a branch is skipped by a worktree whose HEAD lacks that commit, until the merge is taken in; the mark ends when the commit is everywhere, reachable from nowhere, or released.
 - **The tree claim** — the tree-wide steps (the tree gate · plan · retro) take one claim, `grovespec claim tree <step>`.
 
-What stays manual: shared ledger files (`tree.md`, package files, `ref/index.md`) merge as text — keep both sides' entries, then run `validate`; when the merged tree's shape or a Task's `refs` no longer match what the tree gate sealed, the repair is `grovespec reopen tree decomposition` + the tree gate, never an edited digest. Every worktree needs a runtime with the capability (`grovespec version` prints `capabilities: parallel-worktrees`).
+What stays manual: shared ledger files (`tree.md`, package files, `ref/index.md`) merge as text — keep both sides' entries, then run `validate`; when the merged tree's shape or a spec's `refs` no longer match what the tree gate sealed, the repair is `grovespec reopen tree decomposition` + the tree gate, never an edited digest. Every worktree needs a runtime with the capability (`grovespec version` prints `capabilities: parallel-worktrees`).
 
 **Cold-review capacity.** The review and the tree gate need as many concurrent child slots as the selected scale's `reviewers` value in `.grovespec/config.yaml`. For Codex, set `agents.max_concurrent_threads_per_session` to at least that value; GroveSpec stops rather than silently serializing or shrinking a cold wave.
 
-**See a complete worked project:** [examples/expense-cli](examples/expense-cli) — a **brownfield** mini-CLI: its existing code *documented* as filled brief · tree · Tasks (real Contracts, honest gaps).
+**See a complete worked project:** [examples/expense-cli](examples/expense-cli) — a **brownfield** mini-CLI: its existing code *documented* as filled brief · tree · specs (real Contracts, honest gaps).
 
 **Optional deterministic checks** ship in `.grovespec/bin/grovespec.mjs` (no install — needs only **Node 18+**, node builtins only):
 
-- `validate` — format + graph coherence (canonical Task `refs`, duplicate keys, orphans, cycles, package files, the record status each package implies, the path layout rule) and the gate records' shape. Prints an **`examined:`** line before the verdict. Exits non-zero with fixes.
+- `validate` — format + graph coherence (canonical spec `refs`, duplicate keys, orphans, cycles, package files, the record status each package implies, the path layout rule) and the gate records' shape. Prints an **`examined:`** line before the verdict. Exits non-zero with fixes.
 - `status [--json]` — the stage, each node's record status, the packages and their works, **what's waiting on you**, and what's next. `--json` prints the same model for a program (`grovespec-status/v2`).
-- `check [TASK-N|WP-N]` — whether a package (or a node's package) can go now, and why not.
+- `check [SPEC-N|WP-N]` — whether a package (or a node's package) can go now, and why not.
 - `next [--auto]` — the single step due now, decided mechanically: the tree gate → a hotfix's alignment → the packages (open ones first, `after` honoured) → the retro → the plan. A package another worktree holds is skipped and named.
-- `package [add <model> TASK-…|start WP-N [--human]|drop WP-N]` — list the packages; make one (plan); the start gate; put one down.
+- `package [add <model> SPEC-…|start WP-N [--human]|drop WP-N]` — list the packages; make one (plan); the start gate; put one down.
 - `test [WP-N|milestone]` — runs `config.review.test`; with a package, records the exit code + log into its result record (`last_test` + `WP-N.test.log`) and hands it to review. `milestone` is the retro's close run.
-- `diff WP-N` — the package's **cycle diff, computed**: its members' `TASK-N:` commits after `start WP-N:`, base → working tree, with the gate records, issues and package files held out. What review reads — never hand-assembled.
+- `diff WP-N` — the package's **cycle diff, computed**: its members' `SPEC-N:` commits after `start WP-N:`, base → working tree, with the gate records, issues and package files held out. What review reads — never hand-assembled.
 - `pin <WP-N|tree>` — the **seal** at a cycle's pass: the reviewed commit; for the tree, its structure, source assignment and what the reviewers read. `approved_by: pending` means a verdict exists but nobody decided.
 - `approve <WP-N|tree> [--human]` / `ratify WP-N…` — deciding a sealed gate. `approve` **writes no evidence**: it verifies the seal still covers the current bytes (a machine approval also needs a green `last_test` bound to that code), then closes the package and writes its members `built`. `approve tree` is **human-only**. `ratify` stamps machine-taken packages as yours.
 - `reopen tree decomposition|fidelity` — re-arms the tree gate after a structural change; there is no node reopen.
-- `files TASK-N` — which code belongs to a node, derived from its `TASK-N:` commits.
-- `impact TASK-N` — the nodes a contract change reaches (`blocked_by`).
+- `files SPEC-N` — which code belongs to a node, derived from its `SPEC-N:` commits (and the `TASK-N:` ones from before 1.0).
+- `impact SPEC-N` — the nodes a contract change reaches (`blocked_by`).
 - `fresh` — changes to the project that never went through the skills (uncommitted edits, out-of-band commits), and the nodes that own them. A report, not a gate — the next plan aligns them.
-- `issue add --type bug|improvement --source <kind> <title…>` — the next `ISSUE-N.md` under `paths.issues`. `followups [TASK-N]` lists the open issues and an older project's parked record lists.
+- `issue add --type bug|improvement --source <kind> --severity <level> <title…>` — the next `ISSUE-N.md` under `paths.issues`. `followups [SPEC-N]` lists the open issues and an older project's parked record lists.
 - `retro` — whether a retro is owed, and the milestone measured per package.
-- `id` — the next node id, derived from every trace a number left (tree, files, records, commit subjects and task-file paths across every reachable ref), never below what this repository already issued. Needs git ≥ 2.31 and a full clone.
+- `id` — the next node id, derived from every trace a number left (tree, files, records, commit subjects and spec-file paths across every reachable ref), never below what this repository already issued. Needs git ≥ 2.31 and a full clone.
 - `claim [list|<WP-N|tree> [step]|end|release <WP-N|tree>]` — which worktree holds which package, or the tree.
-- `migrate changelog|issues|packages` — one-off moves of an older project's files to a newer shape. `packages` moves a project written by v0.31.x or earlier onto work packages: record statuses, a package file per legacy package, the old gate records' followups as issues. It refuses, and writes nothing, while anything of the old model is still in flight.
+- `migrate changelog|issues|packages|specs` — one-off moves of an older project's files to a newer shape. `packages` moves a project written by v0.31.x or earlier onto work packages: record statuses, a package file per legacy package, the old gate records' followups as issues. It refuses, and writes nothing, while anything of the old model is still in flight. As the last move out of format 1 it also stamps `version: 2` — alone, for a project v0.32.0 wrote. `specs` names the nodes as specs: every `TASK-N` becomes `SPEC-N` — the files under `paths.tasks` (renamed `paths.specs`), and every reference in the tree, specs, Change Logs, brief, conventions, packages, issues and package records; the tree record's digests are re-pinned when they held before. It refuses while a package is open.
 - `tree` — the tree rendered with names + record status. `version` — the runtime's version, a content fingerprint, and its `capabilities:`. `lang` · `locale` · `interview` · `hooks` · `uninstall` — init's helpers.
 
 > On Windows, invoke it through **PowerShell** (`node .grovespec/bin/grovespec.mjs …`) rather than Git Bash — Git Bash pays ~290ms per process to emulate Unix. And never wrap it in a `.ps1`: the execution policy applies to `.ps1` files, while `node script.mjs` is not subject to it at all.
@@ -133,6 +134,8 @@ Ownership is deliberate, so the docs can't drift apart: the flow and steps are d
 GroveSpec stands on earlier spec-driven work, with thanks. Its *explore* stance is influenced by [OpenSpec](https://github.com/Fission-AI/OpenSpec)'s explore mode. The cold, multi-reviewer gate and the spec tree kept as a ledger are GroveSpec's own response to the rubber-stamp reviews and spec↔code drift that every spec workflow meets at scale — territory charted by [BMAD-METHOD](https://github.com/bmadcode/bmad-method) and [Spec-Kit](https://github.com/github/spec-kit). Different bets, shared lineage.
 
 ## Status
+
+**v1.0.0 — init → [main ⇄ release], a behavior gate before code, answers by picking, nodes named as specs, and a format number that says so.** Work now has one shape: init, then main work and versions in turn. Every milestone is main work — prototype, feature, hardening, quality-up, cleanup — and ends with a retro, and a closed milestone offers the next step once. `grovespec-release` makes a version when you ask for one — in-house, test or service — and checks only what that kind needs since the last version of the same kind: no open must-fix defect and a product that installs and runs from a clean checkout for every kind; a cold security review against a checklist for test; for service also no placeholders left, the final check, and existing users' data still opening. A defect a few lines close is fixed in place; anything bigger goes back to main as work; a large security gap that is not must-fix is put to you before the version (`grovespec release add|list|last`, `grovespec post`, `grovespec placeholders`). Before any code, a package drafts every member's contract and shows you each behavior a user will see — who may do what, what a refused action gets — with a recommendation, your planning document's answer first. The decisions and details modes ask even what the brief already settles, because plans change; auto takes the recommendations and stops only where one departs from the brief or is risky. Every question comes with options, the recommended one first; free text only through "Other". In decisions mode a question is what a client would decide, never an implementation detail. Must-fix leaked less: plain conditions, a counter-reviewer who judges only whether an item is must-fix, the project's own rules are not requirements, one root is one issue. The retro names files grown past `code.file.max`, and the next plan proposes cleaning them up. The nodes of the spec tree are now named as specs: a node is `SPEC-N` in `<paths.specs>/SPEC-N.md` (it was `TASK-N` under `tasks/`), its Change Log is `changelog/SPEC-N.md`, and a member's commits read `SPEC-N: …`. Nothing a node says changed — same fields, same sections, same numbers — and git history is never rewritten: a `TASK-N:` commit still names the same node, and every reader of history (diff, files, fresh, retro, id, the hook) takes both. A new spec carries no `## Subtasks` checklist — nothing read or ticked it, and the steps of the work are the package's works; an older spec's section is let stand. Packages are taken in number order — in the list, in `status --json` and in what `next` picks (they came in directory order, so `next` could offer WP-10 before a WP-2 that could start). **1.0 is a promise about the format:** v0.31.0 and v0.32.0 changed the backlog, the Task status enum and the package ledger without bumping `version:` in config — the number outside readers decide by — so this release is format 2 — with the new names — and 1.x keeps its reading rules. **Migration:** the runtime refuses a format-1 project (`version: 1`, or no version line) and names the moves. First finish, with the runtime that wrote it, any node mid-cycle, live wait, open candidate or open legacy package. Then, between steps, run `grovespec migrate changelog`, `grovespec migrate issues`, `grovespec migrate packages` and `grovespec migrate specs`, committing each on its own; each says when it has nothing to move. `packages` stamps `version: 2` (for a project v0.32.0 wrote, the stamp is all it does); `specs` renames the node files and every reference to them and moves `paths.tasks` to `paths.specs`. A format-2 project whose nodes are still `TASK-N` (its config names `paths.tasks`) is refused the same way and needs only `migrate specs`. Re-run init to see the new questions, or keep your answers.
 
 **v0.32.0 — the work package is the unit of work, nodes are the record, and found defects are fixed by stage.** Most of GroveSpec's cost came from gating every node through its own spec check, code review and seals, and from re-running that cycle whenever a contract change reached a neighbour. Now the tree is a spec tree: a node records what the product does, and its status is a record the runtime keeps (`planned` · `in-progress` · `built`), never a step you drive. All work happens in work packages, one file each (`docs/packages/WP-N.md`, a board epic whose works are its stories), even a one-line change. A package has two gates: a start gate (its scope, asked according to your disposition) and an end gate (one review of the code and spec changes together, sealed and approved per package). Per-node spec checks and seals, recheck, the wait ledger and node reopen are gone, and with them the grow, verify, implement and recheck skills — eight skills remain (init · plan · next · package · review · fix · revise · retro). A package is built by one implementer subagent per work and reviewed in the same session by cold reviewer subagents, so no session carries every file it read. The tree gate (plan's decomposition check, init's survey fidelity check) and the retro are one cold wave each, and the tree gate ends with your look.
 

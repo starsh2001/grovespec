@@ -1,10 +1,11 @@
 // cycle diff — the ONE derivation of "what review reads", mechanical.
-// A package's cycle is its members' `TASK-N:` commits after its `start WP-N:` commit — plus
+// A package's cycle is its members' `SPEC-N:` commits after its `start WP-N:` commit — plus
 // the hotfixes an `align` commit in that window tied to a member — and the uncommitted
-// changes, limited to the cycle's files. Code is still committed per node (`TASK-N: …`), so
+// changes, limited to the cycle's files. Code is still committed per node (`SPEC-N: …`), so
 // fresh, the hook and `files` attribute it exactly as before.
 import { git, porcelainPaths, repoState, shallowState, emptyTree, idLog, packageStart, touched, showPrefix, gitFailure, alignedHotfixes } from './git.mjs'
 import { packageState, PACKAGE_ID } from './packages.mjs'
+import { commitNode } from './core.mjs'
 
 const say = s => process.stdout.write(s + '\n')
 
@@ -14,10 +15,10 @@ export function cmdDiff (P, n) {
   if (pkg === null) { say(`no such package: ${n}`); return 2 }
   const rs = repoState(P.root)
   if (rs === 'broken') { say(`git did not answer (${gitFailure()}) — the cycle cannot be read; no diff was produced`); return 2 }
-  if (rs === 'none') { say('not a git repository — diff reads the cycle from TASK- commits'); return 2 }
+  if (rs === 'none') { say('not a git repository — diff reads the cycle from SPEC- commits'); return 2 }
 
   // Before ANY history answer, not just before the base: cut history also hides the
-  // cycle's commits themselves, and "no TASK- commits" over a shallow window read as
+  // cycle's commits themselves, and "no SPEC- commits" over a shallow window read as
   // a calm empty cycle, exit 0.
   const sh = shallowState(P.root)
   if (sh === 'broken') { say('git rev-parse --is-shallow-repository failed — the cycle cannot be established; no diff was produced'); return 2 }
@@ -25,7 +26,7 @@ export function cmdDiff (P, n) {
 
   // THIS project's commits (git.mjs idLog · packageStart): in a repository holding two
   // GroveSpec projects, a sibling's same-numbered `start WP-N:` moved the window and its
-  // `TASK-N:` commits joined this cycle (external re-review 2026-12-15, F5 class).
+  // `SPEC-N:` commits joined this cycle (external re-review 2026-12-15, F5 class).
   const history = idLog(P)
   if (history === null) { say('git log failed — the cycle cannot be read; no diff was produced'); return 2 }
   const found = packageStart(P, n, history)
@@ -35,7 +36,7 @@ export function cmdDiff (P, n) {
   const r = git(P.root, ['rev-list', `${start.h}..HEAD`])
   if (!r.ok) { say(`git rev-list failed after ${start.h.slice(0, 7)} — the cycle boundary cannot be established; no diff was produced`); return 2 }
   const win = new Set(r.out.split('\n').filter(Boolean))
-  const ids = new Set(history.filter(c => win.has(c.h) && pkg.nodes.some(t => c.s.startsWith(`${t}: `))).map(c => c.h))
+  const ids = new Set(history.filter(c => win.has(c.h) && pkg.nodes.includes(commitNode(c.s))).map(c => c.h))
   // The hotfixes an alignment in this window tied to a member (v0.29.0) — they landed before
   // the members' commits, so without them the base starts after the hotfix and its files
   // fall outside the set. One rule with the result seal (git.mjs alignedHotfixes).
@@ -66,7 +67,7 @@ export function cmdDiff (P, n) {
   const dirtyLines = st0.out.split('\n').filter(Boolean)
 
   if (commits.length === 0) {
-    say(`cycle diff of ${label} — none of its nodes has a TASK commit since ${start.h.slice(0, 7)} (start ${n}); nothing committed this cycle`)
+    say(`cycle diff of ${label} — none of its nodes has a SPEC commit since ${start.h.slice(0, 7)} (start ${n}); nothing committed this cycle`)
     const shown = dirtyLines.filter(l => !held.some(h => allIn(l, h)))
     if (shown.length) {
       say('uncommitted changes (unattributed — see `grovespec fresh`):')

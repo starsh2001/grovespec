@@ -1,4 +1,4 @@
-// files — which code belongs to a node, computed from its `TASK-N:` commits across
+// files — which code belongs to a node, computed from its `SPEC-N:` commits across
 // every cycle (diff answers the same question for ONE cycle; this is the node's whole
 // footprint). It exists to bound a read: "what does this feature touch — screen, api,
 // migration?" is answered by the list, and any deeper question (what these objects do,
@@ -6,15 +6,16 @@
 //
 // Nothing is stored: the mapping is derived from history every time, so it cannot drift.
 import { repoState, shallowState, showPrefix, trackedPaths, idLog, touched, gitFailure } from './git.mjs'
+import { commitNode } from './core.mjs'
 
 const say = s => process.stdout.write(s + '\n')
 
 export function cmdFiles (P, n) {
-  if (n === '') { say('usage: grovespec files TASK-N'); return 2 }
-  if (P.read(P.taskPath(n)) === null) { say(`no such node: ${n}`); return 2 }
+  if (n === '') { say('usage: grovespec files SPEC-N'); return 2 }
+  if (P.read(P.specPath(n)) === null) { say(`no such node: ${n}`); return 2 }
   const rs = repoState(P.root)
   if (rs === 'broken') { say(`git did not answer (${gitFailure()}) — nothing was listed`); return 2 }
-  if (rs === 'none') { say("not a git repository — files reads the node's TASK- commits"); return 2 }
+  if (rs === 'none') { say("not a git repository — files reads the node's SPEC- commits"); return 2 }
   const sh = shallowState(P.root)
   if (sh === 'broken') { say('git rev-parse --is-shallow-repository failed — nothing was listed'); return 2 }
   if (sh === 'shallow') { say('this is a shallow clone — cycles behind the cut are invisible, so the footprint would under-count; unshallow it (git fetch --unshallow), then re-run'); return 2 }
@@ -27,11 +28,11 @@ export function cmdFiles (P, n) {
   const tracked = trackedPaths(P.root)
   if (tracked === null) { say('git ls-files failed — nothing was listed'); return 2 }
 
-  // THIS project's `TASK-N:` commits (git.mjs idLog): a sibling project's node of the same
+  // THIS project's `SPEC-N:` commits (git.mjs idLog): a sibling project's node of the same
   // number listed its files here as this node's footprint (external re-review 2026-12-15, F5 class).
   const history = idLog(P)
   if (history === null) { say('git log failed — nothing was listed'); return 2 }
-  const commits = history.filter(c => c.s.startsWith(`${n}: `))
+  const commits = history.filter(c => commitNode(c.s) === n)
   if (commits.length === 0) {
     say(`files of ${n} (${P.nameOf(n)}) — no '${n}:' commits, so no code is attributed to this node yet`)
     if (P.originOf(n) === 'mapped') {
@@ -41,7 +42,7 @@ export function cmdFiles (P, n) {
   }
 
   const rel = p => p.startsWith(`${P.root}/`) ? p.slice(P.root.length + 1) : null
-  const ownTask = rel(P.taskPath(n))            // the node's own Task file — known by definition
+  const ownTask = rel(P.specPath(n))            // the node's own spec file — known by definition
   const ownLog = rel(P.changelogPath(n))        // and its Change Log, which is not code either
 
   const seen = new Set()

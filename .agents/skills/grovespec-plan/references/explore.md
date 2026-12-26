@@ -5,7 +5,7 @@
 ## Big principles
 - **Talk in `config.language`.** init sets it from the OS locale (`grovespec locale`; if undetectable, it asks — never a silent English default). Use that language for everything here, including your opening question. This doc is English — irrelevant to your output.
 - **Output is a detailed spec (saved as ref) + a brief.** The detailed spec is the *source of truth for intent* — thorough enough that `spec-to-tree.md` can decompose it into a tree of planned nodes (and that each package can later write a node's full spec from it). The brief is the lean overview (direction · scope · risks) extracted from it. Together they are to greenfield what *code* is to brownfield: the source the tree is mapped from.
-- **Converse toward the shape; don't run a questionnaire.** Lead with the user's own words and follow where they go — no fixed question list, no set order. Lay the options out, name what's risky, and poke at what's being taken for granted (by them and by you).
+- **Converse toward the shape — and cover the start questions.** Lead with the user's own words and follow where they go, in no set order. Lay the options out, name what's risky, and poke at what's being taken for granted (by them and by you). Once the kind of program is known (config `profile`, or picked from the direction), every question under `## Start questions` in `.grovespec/templates/profiles/<profile>.md` is covered before the tree is laid — asked in the person's terms, with options and a recommendation where one is defensible, and one line on why it matters so a newcomer can answer. More questions here are cheap next to building the wrong thing.
 - **Detailed, not frozen.** The detailed spec is a *hypothesis*, not a commitment. It maps to a tree of planned nodes, each detailed to a full contract by the package that builds it, then built and reviewed. Detail up front means each node starts with *grounded intent* instead of a vacuum; it does *not* mean the build can't change things.
 - **Expand their intent — don't just refine their sentence.** People often can't *state* what they want but *recognize* it when shown. Don't only reason forward from their first answer — surface what they didn't name, dig for the *why*, show divergent versions to react to. Recognition beats extraction. When they're stuck, draw it out — facilitation + moves in `references/elicitation.md`. *What* to surface isn't open-ended: it's the coverage below — first the direction facets, then the feature detail.
 - **Provoke and offer, but don't assert.** Generating options for them to react to is the job; inventing the answer and calling it theirs is not. (No seed at all? Ask what they want to build — don't guess one into being.)
@@ -36,7 +36,7 @@ Once the direction is solid, **go deeper** — draw out the features, behaviors,
 What to draw out:
 - **The main features / entry points** — what the user does, screen by screen / command by command. Walk the main path first ("show me a typical session from start to finish"), then branch into the secondary ones.
 - **For each feature**: what it takes · what it gives · the business rules · the happy path · the meaningful edges (empty · error · conflict). Don't chase every edge — the ones the user cares about or that change the shape.
-- **Actors and entities** — who and what the system works with (user roles · key data entities · their attributes the rules depend on). The actor/prerequisite-closure check (`reviewers.md` C1) will catch it later, but grounding them here saves a verify round.
+- **Actors and entities** — who and what the system works with (user roles · key data entities · their attributes the rules depend on). The actor/prerequisite-closure check (`tree-gate.md` D3) will catch it later, but grounding them here saves a tree-gate finding.
 - **Shared concerns** — auth, data model, notifications, anything 2+ features lean on. These become shared nodes in the tree.
 - **Cross-cutting rules** — "all amounts are whole-won", "every action is logged" — these seed `conventions.md`.
 
@@ -44,8 +44,8 @@ How to draw it out:
 - **Walk, don't list.** "Show me what happens when a user [does X]" is better than "list your features." Walk the product as a user; each fork in the walk is a feature boundary.
 - **Sketch as you go.** After each cluster of features, feed back a mini-summary ("so far I see: A does X, B does Y, C is shared by both — right?"). Corrections are cheap here.
 - **Ask what the input already asks.** An open question the input doc writes itself ("OQ1", "TBD", "도입 전 합의 필요") and a policy that spans several nodes (who may edit what, what stays private, when a period closes) are asked here, before the tree — as a concrete scene ("월요일 회의가 수요일로 밀리면 지난주는 언제 닫히나요?").
-- **Mark the gaps, don't fill them.** Where the user says "I haven't thought about that" — note it as a gap, move on. It becomes a `(gap)` AC item in the draft Task. Don't invent the answer.
-- **Stop when you can tree it.** You have enough when you can decompose the product into a tree of nodes, each with a reasonable contract (takes · gives · guarantees) and identified gaps. You don't need every edge nailed — verify will probe them.
+- **Mark the gaps, don't fill them.** Where the user says "I haven't thought about that" — note it as a gap, move on. It becomes a `(gap)` AC item in the draft spec. Don't invent the answer.
+- **Stop when you can tree it.** You have enough when every start question is answered or marked a gap, and you can decompose the product into a tree of nodes, each with a reasonable contract (takes · gives · guarantees) and identified gaps. You don't need every edge nailed — the package that builds each node settles them in its Contract.
 
 ## Steps (both phases)
 *(Moves, not a sequence — use what the conversation needs, in any order.)* Their job is to **cover the facets (phase 1) and the feature detail (phase 2)** — reach for whichever move draws out a still-blank spot.
@@ -74,10 +74,10 @@ Both are thrown away as code; what they settled goes into the record this pass w
 ## Write the outputs
 
 ### 1. The detailed spec → ref/
-Write the full spec to `{paths.ref}/spec.md` (or a descriptive name). Once written it's a **frozen intent record** — the ref series rule (FORMATS): a later plan adds a new *dated* record naming what it supersedes; nobody edits an old one. Build divergences are recorded in Change Logs, and a wrong *intent* is a re-`explore` in a new record, not a ref edit. Organized by feature area, in `config.language`, with gaps explicitly marked. Enough detail that `spec-to-tree.md` can place the tree and `grow` can later detail each node's contract from it.
+Write the full spec to `{paths.ref}/spec.md` (or a descriptive name). Once written it's a **frozen intent record** — the ref series rule (FORMATS): a later plan adds a new *dated* record naming what it supersedes; nobody edits an old one. Build divergences are recorded in Change Logs, and a wrong *intent* is a re-`explore` in a new record, not a ref edit. Organized by feature area, in `config.language`, with gaps explicitly marked. Enough detail that `spec-to-tree.md` can place the tree and the package that builds each node can detail its contract from it.
 
 ### 2. The brief → brief.md
 Compress the direction into `brief.md` (template `.grovespec/templates/brief.md`): **Direction** (2-3 sentences) · **Scope** (Does / Doesn't) · **Risks** (where it might break, with their `### Invariants` — plan step 3). Short, plain, in `config.language`. The brief is the overview; the detailed spec is the body.
 
 ## When done
-Return to `grovespec-plan`'s flow — plan reads `spec-to-tree.md` to map the detailed spec into the full tree of planned Tasks (structure now; each node's full contract comes with the package that builds it), and ends at the decomposition gate ("is this the right decomposition?") before the build starts.
+Return to `grovespec-plan`'s flow — plan reads `spec-to-tree.md` to map the detailed spec into the full tree of planned specs (structure now; each node's full contract comes with the package that builds it), and ends at the decomposition gate ("is this the right decomposition?") before the build starts.

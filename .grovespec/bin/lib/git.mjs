@@ -1,6 +1,7 @@
 // Thin git access — the diff/fresh commands' one door to history. Still zero npm deps
 // (node:child_process is a builtin); git itself is already a GroveSpec requirement.
 import { execFileSync } from 'node:child_process'
+import { commitNode, ownNodeFile } from './core.mjs'
 import { packageState } from './packages.mjs'
 import { existsSync } from 'node:fs'
 
@@ -36,7 +37,7 @@ export function git (root, args) {
   //    every cycle-file pathspec then matched nothing and the diff body silently
   //    emptied while the header still claimed those files.
   //  · replace refs rewrite the graph: a `git replace A C` made a sealed full OID
-  //    resolve and pass ancestry while whole TASK commits vanished from log.
+  //    resolve and pass ancestry while whole SPEC commits vanished from log.
   //    --no-replace-objects makes every reader see one graph — the real one.
   //  · core.quotepath (git's DEFAULT true, and a user setting besides) C-escapes every
   //    non-ASCII byte in a path — `검토/x.yaml` prints as `"\352\262\200..."`. A reader
@@ -84,7 +85,7 @@ export function repoState (root) {
     // git says the same words for "no repository here" and "a repository is here but
     // its HEAD/metadata is mangled" — opposite meanings. A `.git` marker present
     // while git denies the repo is damage, not absence: refs and objects may hold
-    // TASK history this runtime must not issue ids or verdicts over. (The marker
+    // SPEC history this runtime must not issue ids or verdicts over. (The marker
     // check covers the standard layout; a project nested under a corrupt OUTER repo
     // has no marker of its own and still reads as none — the stated residue.)
     return existsSync(`${root}/.git`) ? 'broken' : 'none'
@@ -190,7 +191,7 @@ export function ignoredUnder (root, paths) {
 // the project root, ...).  Limiting the pending seal to src/tests let one of those
 // reviewed files change after the cold pass while approve still stamped `done`.
 //
-// The package's gate state is excluded from Git cleanliness: its file and its members' Tasks
+// The package's gate state is excluded from Git cleanliness: its file and its members' specs
 // and Change Logs (approve writes the record status and the close there), the review
 // directory (test logs and the pending verdict) and the backlog. Everything else inside THIS
 // project is held still for the short pending window. A containing monorepo's siblings enter
@@ -204,10 +205,10 @@ function resultSubjectPath (P, target) {
   // A package may intentionally touch a shared monorepo sibling. `grovespec diff` includes
   // that path, so the hand-off seal must include it too. The members' all-cycle footprint is
   // a safe superset of this cycle and, unlike a stored path roster, cannot be truncated or
-  // miss a new post-pin TASK commit. The hotfixes an alignment tied to a member join it —
+  // miss a new post-pin SPEC commit. The hotfixes an alignment tied to a member join it —
   // diff reads them too (alignedHotfixes).
   if (shallowState(P.root) !== 'full') return null
-  // No other project's commits (idLog): a sibling project's same-numbered `TASK-N:` / `start WP-N:`
+  // No other project's commits (idLog): a sibling project's same-numbered `SPEC-N:` / `start WP-N:`
   // put its files in this seal, and its own next commit blocked this decision (F5 class).
   const history = idLog(P)
   if (history === null) return null
@@ -218,7 +219,7 @@ function resultSubjectPath (P, target) {
     if (hot === null) return null
     for (const c of hot) hotIds.add(c.h)
   }
-  const own = s => pkg.nodes.some(t => s.startsWith(`${t}: `)) || ['start', 'review', 'fix', 'approve'].some(k => s.startsWith(`${k} ${target}: `))
+  const own = s => pkg.nodes.includes(commitNode(s)) || ['start', 'review', 'fix', 'approve'].some(k => s.startsWith(`${k} ${target}: `))
   for (const c of history) {
     if (!own(c.s) && !hotIds.has(c.h)) continue
     const paths = touched(P.root, c.h)
@@ -233,7 +234,7 @@ function resultSubjectPath (P, target) {
   const reviewPath = `${prefix}${review}`
   const issuesPath = `${prefix}${issues}`
   const runLockPath = `${prefix}.grovespec/run.lock`
-  const gateState = new Set([`${prefix}${pkgFile}`, ...pkg.nodes.flatMap(t => [P.taskPath(t), P.changelogPath(t)].map(f => rel(f)).filter(f => f !== null).map(f => `${prefix}${f}`))])
+  const gateState = new Set([`${prefix}${pkgFile}`, ...pkg.nodes.flatMap(t => [P.specPath(t), P.changelogPath(t)].map(f => rel(f)).filter(f => f !== null).map(f => `${prefix}${f}`))])
   return file => {
     if (gateState.has(file)) return false
     if (file === reviewPath || file.startsWith(`${reviewPath}/`)) return false
@@ -261,7 +262,7 @@ export function dirtyResultSubject (P, target) {
 }
 
 // Pending result decisions use a wider domain than the legacy src/tests code seal:
-// every project path except this gate's own Task + review evidence.  The commit OID
+// every project path except this gate's own spec + review evidence.  The commit OID
 // already binds the bytes at pin time; this check proves no descendant commit changed
 // any of those bytes before approval.  --no-renames exposes both sides of a move.
 export function resultSealBreach (P, target, commit) {
@@ -372,9 +373,9 @@ export function nestedProjects (P) {
 }
 
 // The two answers to "which commits are this project's". Ids are issued per project, so a
-// repository holding two GroveSpec projects has two TASK-1s and two WP-1s, and a subject alone
+// repository holding two GroveSpec projects has two SPEC-1s and two WP-1s, and a subject alone
 // names both: drop restored a node from the sibling's `start WP-1:` commit, diff and files read
-// the sibling's `TASK-1:` commits, the result seal guarded the sibling's files, validate counted
+// the sibling's `SPEC-1:` commits, the result seal guarded the sibling's files, validate counted
 // the sibling's commits as tdd evidence and the sibling's `plan #N:` passed for this project's
 // plan (external re-review 2026-12-15, F5). Every reader that picks commits by their subject
 // reads one of these two, never log() — a list of call sites is the thing that goes stale.
@@ -384,7 +385,7 @@ export function nestedProjects (P) {
 //
 // projectLog — the project's OWN history: commits whose change touches a path it owns. What
 // the milestone counts (retro), what owes an alignment (hotfix), which plan ruled last
-// (planSaw): the outer repository's unrelated `TASK-77:` or `plan #3:` is not this project's
+// (planSaw): the outer repository's unrelated `SPEC-77:` or `plan #3:` is not this project's
 // (external review 2026-09-25, F4). Alone in its repository at the toplevel, that is every
 // commit. An empty commit touches nothing and is never a nested project's — the stated limit.
 export function projectLog (P) {
@@ -399,7 +400,7 @@ export function projectLog (P) {
   return history.filter(c => ours.has(c.h))
 }
 
-// idLog — the commits an id of THIS project may name in a subject (`TASK-N:` · `start WP-N:` ·
+// idLog — the commits an id of THIS project may name in a subject (`SPEC-N:` · `start WP-N:` ·
 // the gate shapes): everything but ANOTHER project's commits — those touching a path another
 // project owns and none this one owns. A member's commit that touches only a shared path
 // outside every project stays: a monorepo package may fix a shared library alone, and the
@@ -426,7 +427,7 @@ export function idLog (P) {
 // holds a nested one included). Ids are never reissued, so the newest such commit is the
 // start. { ok: true, start: {h, s} | null, files } — null = not started in committed history;
 // { ok: false } when git cannot answer, never folded into "not started". `files` = the start
-// commit's repository-relative paths this project owns (the members' Task files as they were
+// commit's repository-relative paths this project owns (the members' spec files as they were
 // then — drop reads the pre-start state through them).
 // The package file is known by its NAME (`WP-N.md`) under a path this project owns, never by
 // the current paths.packages: a project that moved its packages directory after the start
@@ -451,9 +452,9 @@ export function packageStart (P, id, history = idLog(P)) {
 
 // Every trace an id can leave in history, across ALL reachable refs — not just the
 // current branch's ancestry, and not just commit subjects. Two things carry an id:
-// the subject of a convention commit (`TASK-N: …`, and the step shapes `grow/verify/
-// review/revise/approve/ratify TASK-N: …` — every prefix FORMATS names) and the PATH of
-// a task file in any commit that touched it. Reading only the current ancestry's
+// the subject of a convention commit (`SPEC-N: …`, and the step shapes `grow/verify/
+// review/revise/approve/ratify SPEC-N: …` — every prefix FORMATS names) and the PATH of
+// a spec file in any commit that touched it. Reading only the current ancestry's
 // subjects missed both a sibling branch's node and a node added under a plain subject
 // and later deleted — either one, reissued, would inherit a dead node's commits.
 // (`log` above stays ancestry-bound on purpose: a cycle diff is about THIS history.)
@@ -492,8 +493,8 @@ export function touched (root, hash) {
 
 // Merge commits reachable from HEAD. fresh SKIPS these when classifying history:
 // a merge carries its branch's changes, and the branch's own commits already answered
-// for them — counting the merge again reported TASK-attributed work as out-of-band
-// (a plain-titled merge of a TASK branch flipped fresh red). The cost, stated: a
+// for them — counting the merge again reported SPEC-attributed work as out-of-band
+// (a plain-titled merge of a SPEC branch flipped fresh red). The cost, stated: a
 // conflict resolution's own hand-content is invisible to fresh — the same limit the
 // no-merge-diff era had, now on purpose instead of by accident. null on failure.
 export function mergeHashes (root) {
@@ -501,16 +502,16 @@ export function mergeHashes (root) {
   return r.ok ? new Set(r.out.split('\n').filter(Boolean)) : null
 }
 
-export const TASK_COMMIT = /^TASK-[0-9]+: /
+export { NODE_COMMIT } from './core.mjs'
 
 // The OTHER commit shapes the skills themselves write (FORMATS.md "Commits"): the
 // step-first gate shapes, the decision turns, plan and init. fresh must exempt these
 // too — a gate commit legitimately carries what its own cycle wrote (a test touch-up
 // inside a review round), and counting it as out-of-band re-reported the same two
-// `review TASK-N:` commits three planning passes running (proof-run measurement).
-// Deliberately exact, not `/TASK-/ anywhere`: a hand commit merely *mentioning* a task
-// ("fix thing, see TASK-3") must stay out-of-band.
-export const SKILL_COMMIT = /^(?:(?:grow|verify|review|revise) TASK-[0-9]+: |(?:start|grow|verify|review|fix|approve) WP-[0-9]+: |verify tree: |approve (?:TASK-[0-9]+|tree): |ratify (?:TASK|WP)-[0-9]+( (?:TASK|WP)-[0-9]+)*: |plan #[0-9]+: |retro #[0-9]+: |recheck #[0-9]+: |amend TASK-[0-9]+: |align [0-9a-f]{7,40}( [0-9a-f]{7,40})*: |init: )/
+// `review SPEC-N:` commits three planning passes running (proof-run measurement).
+// Deliberately exact, not `/SPEC-/ anywhere`: a hand commit merely *mentioning* a task
+// ("fix thing, see SPEC-3") must stay out-of-band.
+export const SKILL_COMMIT = /^(?:(?:grow|verify|review|revise) (?:SPEC|TASK)-[0-9]+: |(?:start|grow|verify|review|fix|approve) WP-[0-9]+: |verify tree: |approve (?:(?:SPEC|TASK)-[0-9]+|tree): |ratify (?:SPEC|TASK|WP)-[0-9]+( (?:SPEC|TASK|WP)-[0-9]+)*: |plan #[0-9]+: |retro #[0-9]+: |recheck #[0-9]+: |amend (?:SPEC|TASK)-[0-9]+: |align [0-9a-f]{7,40}( [0-9a-f]{7,40})*: |init: )/
 
 // The hotfix lane (v0.29.0): a fix that cannot wait is built first and committed as
 // `hotfix: …`; the spec catches up after, in one `align <sha7>…: …` commit naming it.
@@ -525,7 +526,7 @@ export function alignedBy (commits) {
 }
 
 // The hotfixes an alignment tied to a node: `hotfix:` commits named by an `align` commit that
-// wrote the node's Task or Change Log. ONE rule for what the node's gate reads (cmd-diff, the
+// wrote the node's spec or Change Log. ONE rule for what the node's gate reads (cmd-diff, the
 // cycle window) and what its result seal protects (resultSubjectPath, all history — a
 // superset, so a pin moving reviewed_commit never drops a file it just reviewed): the diff
 // once read a shared file the seal did not guard (Codex re-review 2026-11-09, R2). `within`
@@ -533,14 +534,15 @@ export function alignedBy (commits) {
 export function alignedHotfixes (P, target, history, within = () => true) {
   const prefix = showPrefix(P.root)
   if (prefix === null) return null
-  const own = new Set([P.taskPath(target), P.changelogPath(target)].map(p => `${prefix}${p.slice(P.root.length + 1)}`))
+  const own = new Set([P.specPath(target), P.changelogPath(target)].map(p => `${prefix}${p.slice(P.root.length + 1)}`))
   const named = []
   for (const c of history) {
     const names = within(c) ? alignNames(c.s) : []
     if (!names.length) continue
     const tf = touched(P.root, c.h)
     if (tf === null) return null
-    if (tf.some(f => own.has(f))) named.push(...names)
+    // …or the node's file under its name before `migrate specs` (TASK-N.md under paths.tasks).
+    if (tf.some(f => own.has(f) || ownNodeFile(target, f))) named.push(...names)
   }
   return named.length ? history.filter(c => within(c) && HOTFIX_COMMIT.test(c.s) && named.some(p => c.h.startsWith(p))) : []
 }

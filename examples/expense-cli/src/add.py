@@ -1,4 +1,4 @@
-"""add command (TASK-3). Records one expense. Consumes storage (TASK-2)."""
+"""add command (SPEC-3). Records one expense. Consumes storage (SPEC-2)."""
 import storage
 
 

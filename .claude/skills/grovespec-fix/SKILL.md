@@ -30,12 +30,12 @@ The fix is bounded: it removes the *current* problem's cause, nothing more. **Su
 Spawn ONE cold reviewer on the plan, the item, and the relevant Contract·AC lines. Four questions, no more: does it remove the current problem? does it only mask the shown repro? does it break an existing requirement or the ordinary path? does it add machinery the problem does not need? A blocking answer walks a concrete path; "it could matter someday" is not one. Blocking → revise the plan, `plan_clear_streak` back to 0. Clean → +1. Apply at `plan_streak` consecutive clean passes; a plan edit always restarts the count.
 
 ### 4. Apply — this item, the package's members only
-- **Write scope**: the members' code, tests, Tasks and Change Log files, and any line elsewhere stating a rule the fix changed (`FORMATS.md` "A changed rule is changed wherever it is stated"). Another node's code is not yours; a problem there follows `disposition.found` (by default `grovespec issue add --source review --severity …` — FORMATS.md "Issues").
+- **Write scope**: the members' code, tests, specs and Change Log files, and any line elsewhere stating a rule the fix changed (`FORMATS.md` "A changed rule is changed wherever it is stated"). Another node's code is not yours; a problem there follows `disposition.found` (by default `grovespec issue add --source review --severity …` — FORMATS.md "Issues").
 - **The spec was wrong, not the code** — a member's Contract or AC: correct it here when the package's goal still holds, with a Change Log line `WP-N: …`. A correction that changes what another node relies on, or the package's goal, is asked first (`FORMATS.md` "Three kinds of decision").
 - A hollow or wrong test is fixed with the behavior it should have caught.
 - Exactly what the plan says — no drive-by refactors, no second item folded in. **No process references** in product code.
 - Your own runs are bounded, owned and cleaned up (`FORMATS.md` "The person's machine").
-- **Commit as `TASK-N: fix <item-id> — <summary>`** for the member that owns the change, with the net line delta in the body and the record plus this item's round files.
+- **Commit as `SPEC-N: fix <item-id> — <summary>`** for the member that owns the change, with the net line delta in the body and the record plus this item's round files.
 
 ### 5. Confirm the item — one cold round, this item's scope only
 `item_phase: confirm`. Spawn one cold confirmation on **this item's own diff + the item + the use-sites of what it changed** — assembled by hand, with the gate records held out. Is the problem gone (re-run its measurement)? Does the same cause still reach a wrong result another way? Did the fix regress what it touched?

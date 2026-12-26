@@ -1,5 +1,7 @@
 # Structure profile — library
-<!-- Copied into conventions.md `### Structure` (in config.language) with the tree for this project's stack only — kept a pattern with its example names, never one entry per feature. A difference the person asks for goes under "Deviations". Roots follow config paths (src · tests · docs). -->
+<!-- A greenfield recommendation, read by plan #0 — brownfield maps the layout it finds and uses no profile. `## Structure` is copied into conventions.md `### Structure` (in config.language) with the example tree of this project's stack only, kept a pattern with its example names, never one entry per feature; a difference the person asks for goes under "Deviations", and the person's choice always wins. `## Start questions` are covered by plan #0's explore before the tree is laid. `## Recommended order` is plan #0's recommended order of milestones. `## Security checks` join the security checklist (`templates/security-checklist.md`) of a test or service version, and `## Version checks` are what grovespec-release adds to a service version's final check. Roots follow config paths (src · tests · docs). -->
+
+## Structure
 
 - **One public surface.** A single entry module (`__init__.py`, `index.ts`, the public types of the assembly) exports what users import. Everything else is internal (`_internal/`, `internal/`, `internal` access) and may change without notice.
 - **Code by concept.** One module per concept the library offers (`parse/`, `format/`). A concept splits when it holds two things a user would name separately.
@@ -49,3 +51,23 @@ tests/TextKit.Tests/Parse/ParserTests.cs
 examples/  docs/  scripts/
 CHANGELOG.md
 ```
+
+## Start questions
+- Who uses it, from which languages and runtime versions.
+- The three calls a user makes first — written as the code they would write.
+- Errors (exceptions or values), threading and I/O expectations.
+- The compatibility promise (semver, the oldest runtime supported) and where it is published.
+
+## Recommended order
+1. **API design** — the public surface first, as the code a user writes; the person approves it.
+2. **Implementation with tests**, concept by concept.
+3. **Docs and examples**.
+4. **Versions** — in-house → test → service.
+
+## Security checks
+- No network access, global state or file writes the caller did not ask for.
+- Inputs are validated at the public surface; errors never echo secrets the caller passed in.
+
+## Version checks
+- The public API compared with the last service version: a breaking change only with a major version and a migration note.
+- The examples run against the packaged library, not the source tree.

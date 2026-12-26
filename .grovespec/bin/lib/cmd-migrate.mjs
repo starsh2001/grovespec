@@ -1,20 +1,29 @@
 // migrate — move a project's records to the shape a newer runtime reads. One named
 // migration per change of shape, each run once and committed apart from any step.
 //
-//   migrate changelog   (v0.28.0) every Task's `## Change Log` entries move to a file of
-//                       their own, <paths.tasks>/changelog/TASK-N.md; the section keeps
-//                       one link line. Every step and every cold reviewer reads the Task
+//   migrate changelog   (v0.28.0) every spec's `## Change Log` entries move to a file of
+//                       their own, <paths.tasks>/changelog/SPEC-N.md; the section keeps
+//                       one link line. Every step and every cold reviewer reads the spec
 //                       whole, and the history had grown to 35-60% of it.
 //   migrate issues      (redesign phase 1) every unchecked `- [ ]` item in findings.md ·
 //                       restructuring.md · requests.md becomes an issue file under
 //                       <paths.issues>/; the old line reads `- [x] … → ISSUE-N`, so the old
 //                       files stay as closed history. One backlog, in the board's format.
 //   migrate packages    (redesign phase 2, v0.32.0) a project written by v0.31.x or earlier
-//                       moves onto the package model: Task statuses become record statuses
+//                       moves onto the package model: spec statuses become record statuses
 //                       (done → built; sketch · draft · approved → planned), every legacy
 //                       ledger package becomes its own package file, every `followups` item
 //                       in the old gate records becomes an issue, and the spent wait and
-//                       candidate ledgers go. Below, before its code.
+//                       candidate ledgers go. Below, before its code. It is the last move
+//                       out of format 1, so it also stamps config `version: 2` (GroveSpec
+//                       1.0) — the stamp alone for a v0.32.0 project, already in that shape.
+//   migrate specs       (GroveSpec 1.0, format 2) the tree is a spec tree, so its nodes are
+//                       specs: every TASK-N becomes SPEC-N — the files (<paths.tasks>/TASK-N.md
+//                       and its changelog/ → <paths.specs>/SPEC-N.md), every reference in the
+//                       tree, the specs, the Change Logs, the brief, the conventions, the
+//                       packages and the issues, and the config key (paths.tasks → paths.specs).
+//                       The stamp already reads 2 (packages wrote it). The number stays, so git
+//                       history's `TASK-N:` commits still name the same node. Below, after packages.
 //
 // The one reader the anchors use (source-evidence changeLogOf) decides everything: which
 // lines are link lines, what the entries are, and the order the two places read in — a
@@ -33,27 +42,32 @@
 // comment-blanked line. A proof over the reader's own output passed the second, and one
 // trusting the reader's link decision passed the third — so the line-level half decides
 // for itself which lines may go.)
-import { mkdirSync, rmSync } from 'node:fs'
-import { topValue, fmValue, listItems, itemValue, splitLines } from './core.mjs'
-import { writeAtomic, issueSection, LEGACY_UNCHECKED, LEGACY_SEVERITY } from './project.mjs'
+import { mkdirSync, rmSync, renameSync, existsSync, readdirSync } from 'node:fs'
+import { topValue, fmValue, listItems, itemValue, splitLines, duplicateTopKeys, ID, isNodeId } from './core.mjs'
+import { writeAtomic, issueSection, LEGACY_UNCHECKED, LEGACY_SEVERITY, FORMAT } from './project.mjs'
 import { allocateIssueIds, createIssueFile, issueText } from './cmd-issue.mjs'
 import { git, porcelainPaths, repoState, showPrefix, gitFailure } from './git.mjs'
 import { stepMark } from './cmd-claim.mjs'
 import { LINK_LINE, SourceEvidenceError, changeLogOf } from './refs.mjs'
-import { packagePath, flowList, PACKAGE_ID } from './packages.mjs'
+import { packagePath, flowList, PACKAGE_ID, packageState } from './packages.mjs'
+import { Project } from './project.mjs'
+import { treeDigest } from './cmd-pin.mjs'
+import { sourceScopeDigest } from './refs.mjs'
+import { treeEvidenceDigest } from './tree-evidence.mjs'
 
 const say = s => process.stdout.write(s + '\n')
 
 export function cmdMigrate (P, what) {
   if (what === 'issues') return migrateIssues(P)
   if (what === 'packages') return migratePackages(P)
-  if (what !== 'changelog') { say('usage: grovespec migrate changelog|issues|packages'); return 2 }
+  if (what === 'specs') return migrateSpecs(P)
+  if (what !== 'changelog') { say('usage: grovespec migrate changelog|issues|packages|specs'); return 2 }
   const stop = refusal(P, {
     nothing: 'nothing was moved',
     covers: 'moving the Change Logs now',
-    files: 'the Task files',
-    dirtyAt: `under ${P.tasksDir}/`,
-    scope: [`${P.tasksDir.slice(P.root.length + 1)}/`]
+    files: 'the spec files',
+    dirtyAt: `under ${P.specsDir}/`,
+    scope: [`${P.specsDir.slice(P.root.length + 1)}/`]
   })
   if (stop !== null) return stop
   return migrateChangelog(P)
@@ -69,7 +83,7 @@ function refusal (P, { nothing, covers, files, dirtyAt, scope }) {
     say(`a step is running in this checkout (${mark.step} ${mark.node}, since ${mark.since}) — migrate between steps; ${nothing}`)
     return 2
   }
-  // A seal awaiting its decision binds files this move rewrites: another node's Task is
+  // A seal awaiting its decision binds files this move rewrites: another node's spec is
   // part of a result seal's project input, and a sketch's whole text is tree evidence.
   const pending = P.reviewFiles().filter(f => {
     const t = P.read(f) ?? ''
@@ -102,7 +116,7 @@ function migrateChangelog (P) {
   const moved = []
   const linkedOnly = []
   const refused = []
-  for (const f of P.taskFiles()) {
+  for (const f of P.specFiles()) {
     const tid = P.tidOf(f)
     const text = P.read(f) ?? ''
     const logPath = P.changelogPath(tid)
@@ -132,7 +146,7 @@ function migrateChangelog (P) {
     return 2
   }
   if (!writes.length) {
-    say(`nothing to move — every Task's Change Log is already in its own file under ${P.changelogDir()}/, each section a link to it`)
+    say(`nothing to move — every spec's Change Log is already in its own file under ${P.changelogDir()}/, each section a link to it`)
     return 0
   }
 
@@ -143,10 +157,10 @@ function migrateChangelog (P) {
   }
   P.forget()
   if (moved.length) {
-    say(`moved the Change Log of ${moved.length} node(s) into ${P.changelogDir()}/ — each Task keeps one link line in its place (the count is blocks, as the anchors number them):`)
+    say(`moved the Change Log of ${moved.length} node(s) into ${P.changelogDir()}/ — each spec keeps one link line in its place (the count is blocks, as the anchors number them):`)
     say(`  ${moved.join(' · ')}`)
   }
-  if (linkedOnly.length) say(`linked ${linkedOnly.length} Task(s) whose section held no entries to their file (written by a later entry, or already there): ${linkedOnly.join(' · ')}`)
+  if (linkedOnly.length) say(`linked ${linkedOnly.length} spec(s) whose section held no entries to their file (written by a later entry, or already there): ${linkedOnly.join(' · ')}`)
   say(`commit them as one change, apart from any step: migrate: Change Log moved to ${P.changelogDir().slice(P.root.length + 1)}/ (GroveSpec v0.28.0)`)
   return 0
 }
@@ -211,7 +225,7 @@ function migrateIssues (P) {
         severity: tag ? tag[1].toLowerCase() : 'medium',
         type: kind === 'findings' && /bug/i.test(section) ? 'bug' : 'improvement',
         source: kind === 'requests' ? `request — ${date ? `${date[1]} · ` : ''}${where}` : `survey — ${where}`,
-        nodes: [...new Set(said.match(/\bTASK-[0-9]+\b/g) ?? [])]
+        nodes: [...new Set(said.match(new RegExp(`\\b${ID}-[0-9]+\\b`, 'g')) ?? [])]
       })
     })
     if (items.length) files.push({ path, text, lines, items })
@@ -285,8 +299,8 @@ function migrateIssues (P) {
 // The node model ends here: a node keeps its spec and a record status the packages give it,
 // and a package is the only unit of work. What an older project holds of the node model, and
 // where each goes:
-//   Task status        done → built; sketch · draft · approved → planned (the status line
-//                      only — every other byte of the Task stays)
+//   spec status        done → built; sketch · draft · approved → planned (the status line
+//                      only — every other byte of the spec stays)
 //   packages.yaml      each closed or dropped entry → <paths.packages>/WP-N.md, same id, its
 //                      model, nodes and times, stage main, one work per node; then the
 //                      ledger goes
@@ -331,20 +345,27 @@ function migratePackages (P) {
   const stop = refusal(P, {
     nothing: 'nothing was migrated',
     covers: 'migrating onto packages now',
-    files: 'the Task files and the records',
-    dirtyAt: 'to the Task files, the packages, the issues, the gate records or the legacy ledgers',
-    scope: [`${rel(P.tasksDir)}/`, `${rel(P.packagesDir)}/`, `${rel(P.issuesDir)}/`, `${rel(P.reviewDir)}/`,
-      rel(pkgLedger), rel(waitLedger), rel(candLedger)]
+    files: 'the spec files and the records',
+    dirtyAt: 'to the spec files, the packages, the issues, the gate records, the legacy ledgers or the config',
+    scope: [`${rel(P.specsDir)}/`, `${rel(P.packagesDir)}/`, `${rel(P.issuesDir)}/`, `${rel(P.reviewDir)}/`,
+      rel(pkgLedger), rel(waitLedger), rel(candLedger), rel(P.configPath)]
   })
   if (stop !== null) return stop
+  // Format 1 → 2 only: a project already past it (2, or 3 after migrate specs) keeps its stamp.
+  const fromV = topValue(P.configText, 'version')
+  const stamp = P.configText === '' || (fromV !== '' && fromV !== '1') ? null : stampFormat(P.configText, '2')
+  if (stamp !== null && !stampProof(P.configText, stamp, '2')) {
+    say(`the format stamp would not read back as version: 2 — nothing was migrated; set it in ${rel(P.configPath)} by hand, then re-run`)
+    return 2
+  }
 
   const refused = []
   const settleOld = 'with the runtime that wrote it (v0.31.x)'
 
-  // ---- the Task statuses ----
-  const was = new Map()                                    // TASK-N → its status before
+  // ---- the spec statuses ----
+  const was = new Map()                                    // SPEC-N → its status before
   const tasks = []
-  for (const f of P.taskFiles()) {
+  for (const f of P.specFiles()) {
     const tid = P.tidOf(f)
     const text = P.read(f) ?? ''
     const v = fmValue(text, 'status')
@@ -413,7 +434,7 @@ function migratePackages (P) {
       else if (seen.has(p.id)) bad.push(`${p.id} appears twice`)
       seen.add(p.id)
       if (p.model === '') bad.push(`'model' is empty`)
-      if (p.nodes.length === 0 || p.nodes.some(t => !/^TASK-[0-9]+$/.test(t))) bad.push(`'nodes' is not a list of TASK ids`)
+      if (p.nodes.length === 0 || p.nodes.some(t => !isNodeId(t))) bad.push(`'nodes' is not a list of ${ID} ids`)
       if (!ISO_TS.test(p.declared)) bad.push(`'declared' is not an ISO-8601 UTC timestamp`)
       for (const k of ['dropped', 'closed']) if (p[k] !== '' && !ISO_TS.test(p[k])) bad.push(`'${k}' is neither empty nor an ISO-8601 UTC timestamp`)
       if (bad.length) { refused.push(`${at} cannot be read — ${bad.join(' · ')}; repair it by hand, then re-run`); return }
@@ -438,7 +459,7 @@ function migratePackages (P) {
   const records = []
   for (const f of P.reviewFiles()) {
     const base = f.slice(f.lastIndexOf('/') + 1)
-    const m = /^(TASK-[0-9]+)\.(verify|review)\.yaml$/.exec(base)
+    const m = new RegExp(`^(${ID}-[0-9]+)\\.(verify|review)\\.yaml$`).exec(base)
     if (m === null && base !== 'tree.verify.yaml') continue
     const text = P.read(f) ?? ''
     const items = listItems(text, 'followups')
@@ -451,7 +472,7 @@ function migratePackages (P) {
       f,
       text,
       cut,
-      items: items.map(it => followupIssue(it, { who, lane, source: `review — ${rel(f)}`, nodes: m ? [m[1]] : [...new Set(it.match(/\bTASK-[0-9]+\b/g) ?? [])] }))
+      items: items.map(it => followupIssue(it, { who, lane, source: `review — ${rel(f)}`, nodes: m ? [m[1]] : [...new Set(it.match(new RegExp(`\\b${ID}-[0-9]+\\b`, 'g')) ?? [])] }))
     })
   }
 
@@ -462,7 +483,14 @@ function migratePackages (P) {
   }
   const total = records.reduce((n, r) => n + r.items.length, 0)
   if (!tasks.length && pt === null && wt === null && ct === null && total === 0) {
-    say('nothing to migrate — every Task carries a record status (planned · in-progress · built), no legacy package, wait or candidate ledger is left, and no gate record holds followups')
+    if (stamp === null) {
+      say('nothing to migrate — every spec carries a record status (planned · in-progress · built), no legacy package, wait or candidate ledger is left, and no gate record holds followups')
+      return 0
+    }
+    writeAtomic(P.configPath, stamp)
+    P.forget()
+    say(`nothing to move — every spec carries a record status and no legacy ledger or followup is left; ${rel(P.configPath)} now reads version: 2 (format 2, GroveSpec 1.0)`)
+    say('commit it as one change, apart from any step: migrate: format 2 (GroveSpec 1.0) — then grovespec migrate specs')
     return 0
   }
 
@@ -476,7 +504,7 @@ function migratePackages (P) {
   })
   if (!taskProof) {
     const bad = taskOut.filter(t => t.out === null).map(t => t.tid)
-    say(`the status line of ${bad.length ? bad.join(' · ') : 'a Task'} cannot be rewritten alone (no frontmatter status line) — nothing was migrated; fix it by hand, then re-run`)
+    say(`the status line of ${bad.length ? bad.join(' · ') : 'a spec'} cannot be rewritten alone (no frontmatter status line) — nothing was migrated; fix it by hand, then re-run`)
     return 2
   }
   const pkgOut = legacy.map(p => ({ p, path: packagePath(P, p.id), text: legacyPackageText(P, p, doneBefore) }))
@@ -511,11 +539,11 @@ function migratePackages (P) {
     if (taken.length) { say(`already present: ${taken.join(' · ')} — another writer took these ids; nothing was migrated (re-run)`); return 2 }
   }
 
-  // ---- write: the issues, then the records they leave, the package files, the Tasks, the ledgers ----
+  // ---- write: the issues, then the records they leave, the package files, the specs, the ledgers ----
   if (issues.length) mkdirSync(P.issuesDir, { recursive: true })
   for (const x of issues) {
     if (createIssueFile(`${P.issuesDir}/${x.id}.md`, x.text) === 'exists') {
-      say(`${P.issuesDir}/${x.id}.md appeared while migrating — stopped before any record, package or Task was rewritten; the issue files written so far stay (delete them, then re-run)`)
+      say(`${P.issuesDir}/${x.id}.md appeared while migrating — stopped before any record, package or spec was rewritten; the issue files written so far stay (delete them, then re-run)`)
       return 2
     }
   }
@@ -526,12 +554,13 @@ function migratePackages (P) {
   if (pt !== null) rmSync(pkgLedger, { force: true })
   if (dropWaits) rmSync(waitLedger, { force: true })
   if (dropCands) rmSync(candLedger, { force: true })
+  if (stamp !== null) writeAtomic(P.configPath, stamp)
   P.forget()
 
   say('migrated onto packages (GroveSpec v0.32.0):')
   for (const [from, label] of [['done', 'done → built'], ['approved', 'approved → planned'], ['draft', 'draft → planned'], ['sketch', 'sketch → planned']]) {
     const these = taskOut.filter(t => t.from === from).map(t => t.tid)
-    if (these.length) say(`  Task status ${label}: ${these.join(' · ')}`)
+    if (these.length) say(`  spec status ${label}: ${these.join(' · ')}`)
   }
   if (pt !== null) say(`  ${rel(pkgLedger)} → ${legacy.length ? legacy.map(p => `${rel(packagePath(P, p.id))} (${p.status})`).join(' · ') : 'no entries'}; the ledger is removed`)
   if (total) {
@@ -541,11 +570,188 @@ function migratePackages (P) {
   }
   const gone = [[dropWaits, waitLedger, 'every wait resolved'], [dropCands, candLedger, 'every candidate closed']].filter(([d]) => d)
   if (gone.length) say(`  removed: ${gone.map(([, p, why]) => `${rel(p)} (${why})`).join(' · ')}`)
-  if (P.read(P.treeYamlPath()) === null && P.taskFiles().some(f => P.fm(f, 'status') === 'planned')) {
+  if (stamp !== null) say(`  ${rel(P.configPath)}: version: 2 (format 2, GroveSpec 1.0)`)
+  if (P.read(P.treeYamlPath()) === null && P.specFiles().some(f => P.fm(f, 'status') === 'planned')) {
     say('note: planned nodes and no tree record — the decomposition gate is armed before any package starts (grovespec next names it)')
   }
-  say('commit them as one change, apart from any step: migrate: onto packages (GroveSpec v0.32.0)')
+  say(`commit them as one change, apart from any step: ${stamp !== null ? 'migrate: onto packages, format 2 (GroveSpec 1.0)' : 'migrate: onto packages (GroveSpec v0.32.0)'}${stamp !== null ? ' — then grovespec migrate specs' : ''}`)
   return 0
+}
+
+// ---- migrate specs (TASK-N → SPEC-N, within format 2) ----
+// The tree has been a spec tree since v0.32.0, and its nodes still wore the old name: a file
+// tasks/TASK-3.md under a heading that says "spec". The move renames, and changes nothing a
+// node says: the number stays (git history's `TASK-N:` commits keep naming the same node —
+// every reader of history takes both prefixes), only the prefix and the directory change.
+// Every text this project owns that names a node is rewritten; the frozen intent records
+// (paths.ref) are quotes and stay as written, and the gate records are history — except that a
+// package record's node ids are rewritten (validate holds its `nodes` to the package file's),
+// and the tree record, whose digests bind the node ids: each one that matched before the move is
+// re-pinned to the same tree under its new names, and one that did not is left mismatched.
+// Refused while a package is open: its cycle reads the members' files across the move.
+const NODE_TOKEN = /\bTASK-([0-9]+)\b/g
+function migrateSpecs (P) {
+  const rel = p => p.slice(P.root.length + 1)
+  const v = topValue(P.configText, 'version')
+  if (P.configText === '') { say('no .grovespec/config.yaml — nothing to migrate (grovespec-init writes a format-2 project)'); return 2 }
+  if (v === FORMAT && !P.legacyIds) { say(`nothing to move — ${rel(P.configPath)} reads version: ${FORMAT} and the nodes are already SPEC-N under paths.specs`); return 0 }
+  if (v !== FORMAT) {
+    say(`${rel(P.configPath)} reads ${v === '' ? 'no version: line' : `version '${v}'`} — format 1; move it to format 2 first (grovespec migrate changelog · issues · packages, each committed on its own), then run this; nothing was moved`)
+    return 2
+  }
+  const backlogs = [P.findingsPath, P.restructuringPath, P.requestsPath]
+  const stop = refusal(P, {
+    nothing: 'nothing was moved',
+    covers: 'renaming the nodes now',
+    files: 'the node files and the records naming them',
+    dirtyAt: 'to the node files, the tree, the brief, the conventions, the packages, the issues, the gate records or the config',
+    scope: [`${rel(P.specsDir)}/`, rel(P.treePath), rel(P.briefPath), rel(P.convPath), `${rel(P.packagesDir)}/`,
+      `${rel(P.issuesDir)}/`, `${rel(P.reviewDir)}/`, rel(P.configPath), ...backlogs.map(rel)]
+  })
+  if (stop !== null) return stop
+  const open = packageState(P).packages.filter(p => p.live)
+  if (open.length) {
+    say(`${open.map(p => `${p.id} (${p.status})`).join(' · ')} is open — its cycle reads its members' files and commits across the rename; close it (review → approve) or drop it, then migrate; nothing was moved`)
+    return 2
+  }
+
+  // The new directory: paths.tasks' last segment `tasks` becomes `specs` (the default
+  // docs/tasks/ → docs/specs/); any other name keeps its directory, only the key moves.
+  const oldRel = rel(P.specsDir)
+  const newRel = oldRel === 'tasks' || oldRel.endsWith('/tasks') ? `${oldRel.slice(0, -5)}specs` : oldRel
+  const newDir = `${P.root}/${newRel}`
+  if (newRel !== oldRel && existsSync(newDir)) {
+    say(`${newRel}/ already exists — the specs would move into a directory that holds something else; move it aside, then migrate; nothing was moved`)
+    return 2
+  }
+
+  // Every rewrite decided in memory first; a file the rewrite cannot read stops the run.
+  const writes = []                                  // [path after the move, text]
+  const rewrite = (file, after) => {
+    const text = P.read(file)
+    if (text === null) return
+    const out = text.replace(NODE_TOKEN, 'SPEC-$1')
+    if (out !== text || after !== file) writes.push([after, out, file])
+  }
+  const moved = f => `${newDir}${f.slice(P.specsDir.length)}`.replace(/\/TASK-([0-9]+)\.md$/, '/SPEC-$1.md')
+  const specs = P.specFiles()
+  const logs = P.changelogFiles()
+  for (const f of [...specs, ...logs]) rewrite(f, moved(f))
+  for (const f of [P.treePath, P.briefPath, P.convPath, ...backlogs]) rewrite(f, f)
+  let pk = []; try { pk = readdirSync(P.packagesDir).filter(n => PACKAGE_ID.test(n.replace(/\.md$/, '')) && n.endsWith('.md')) } catch {}
+  for (const n of pk) rewrite(`${P.packagesDir}/${n}`, `${P.packagesDir}/${n}`)
+  for (const f of P.issueFiles()) rewrite(f, f)
+  let rv = []; try { rv = readdirSync(P.reviewDir).filter(n => /^WP-[0-9]+\.review\.yaml$/.test(n)) } catch {}
+  for (const n of rv) rewrite(`${P.reviewDir}/${n}`, `${P.reviewDir}/${n}`)
+  const taken = writes.filter(([to, , from]) => to !== from && writes.every(([, , f]) => f !== to) && existsSync(to))
+  if (taken.length) { say(`${taken.map(([to]) => rel(to)).join(' · ')} already exists — nothing was moved`); return 2 }
+
+  // The config: paths.tasks → paths.specs (value, spacing and comment kept). The stamp already
+  // reads version: 2 — migrate packages wrote it, or a pre-release 1.0 install did.
+  const cfgOut = renameTasksKey(P.configText, oldRel === newRel ? null : newRel)
+  if (cfgOut === null) {
+    say(`the config could not be rewritten in place (paths.tasks → paths.specs) — nothing was moved; set it in ${rel(P.configPath)} by hand, then re-run`)
+    return 2
+  }
+
+  // The tree record's digests, as they stand before the move.
+  const rec = P.read(P.treeYamlPath())
+  const before = rec === null ? null : treeSeals(P, rec)
+
+  // Write. The directory moves whole (whatever else lives in it goes along), then each file
+  // lands at its new name with its new text, and the old name goes.
+  if (newRel !== oldRel && existsSync(P.specsDir)) {
+    mkdirSync(newDir.slice(0, newDir.lastIndexOf('/')), { recursive: true })
+    renameSync(P.specsDir, newDir)
+  }
+  const inNew = f => (f.startsWith(`${P.specsDir}/`) ? `${newDir}${f.slice(P.specsDir.length)}` : f)
+  for (const [to, text, from] of writes) {
+    writeAtomic(to, text)
+    if (inNew(from) !== to) rmSync(inNew(from), { force: true })
+  }
+  if (cfgOut !== P.configText) writeAtomic(P.configPath, cfgOut)
+
+  // Re-pin each tree digest that held before the move, under the new names.
+  const resealed = []
+  if (before !== null) {
+    const Q = new Project()
+    const after = treeSeals(Q, rec)
+    let out = rec
+    for (const [key, was] of Object.entries(before)) {
+      const stored = topValue(rec, key)
+      if (stored === '' || was === null || stored !== was || after[key] === null) continue
+      out = out.replace(new RegExp(`^(${key}[ \\t]*:[ \\t]*)["']?${stored}["']?`, 'm'), `$1${after[key]}`)
+      resealed.push(key)
+    }
+    if (out !== rec) writeAtomic(Q.treeYamlPath(), out)
+  }
+
+  say(`moved ${specs.length} node(s) to SPEC-N under ${newRel}/${logs.length ? ` (and ${logs.length} Change Log file(s))` : ''} — every number kept, so the TASK-N: commits in history still name the same node:`)
+  const named = writes.filter(([to, , from]) => to === from).map(([f]) => rel(f))
+  if (named.length) say(`  references rewritten in: ${named.join(' · ')}`)
+  if (cfgOut !== P.configText) say(`  ${rel(P.configPath)}: ${oldRel === newRel ? 'paths.tasks → paths.specs' : `paths.specs: ${newRel}/`}`)
+  if (resealed.length) say(`  ${rel(P.treeYamlPath())}: ${resealed.join(' · ')} re-pinned to the same tree under the new names`)
+  say('commit them as one change, apart from any step: migrate: nodes are specs (GroveSpec 1.0)')
+  return 0
+}
+
+// The tree record's digests over the current files — null for one that cannot be computed.
+function treeSeals (P, rec) {
+  const at = f => { try { return f() } catch { return null } }
+  const mode = topValue(rec, 'tree_evidence_mode')
+  return {
+    tree_digest: at(() => treeDigest(P.treeText())),
+    source_scope_digest: at(() => sourceScopeDigest(P)),
+    tree_evidence_digest: mode === '' ? null : at(() => treeEvidenceDigest(P, mode))
+  }
+}
+
+// `tasks:` under the top-level `paths:` block renamed `specs:`, its value moved to `to` (null:
+// kept). No such key (the default) = nothing to rename. null when the block reads ambiguously.
+function renameTasksKey (text, to) {
+  const lines = text.split('\n')
+  const top = lines.findIndex(l => /^paths[ \t]*:[ \t]*(?:#.*)?\r?$/.test(l))
+  if (top < 0) return text
+  let hits = 0
+  for (let i = top + 1; i < lines.length; i++) {
+    if (/^[^ \t#\r\n]/.test(lines[i])) break
+    const m = /^([ \t]+)tasks([ \t]*:[ \t]*)(["']?)([^"'#\r]*?)(["']?)([ \t]*(?:#.*)?)(\r?)$/.exec(lines[i])
+    if (!m) continue
+    hits++
+    const value = to === null ? m[4] : `${to}${m[4].endsWith('/') ? '/' : ''}`
+    lines[i] = `${m[1]}specs${m[2]}${m[3]}${value}${m[5]}${m[6]}${m[7]}`
+  }
+  return hits > 1 ? null : lines.join('\n')
+}
+
+// ---- the format stamp ----
+// The last move out of format 1 writes the stamp too (packages: 2): the top-level `version:` line's value
+// rewritten in place (its key, spacing, a trailing comment and the line end kept), or — a
+// pre-versioning install, no such line — one `version: N` line put before the first
+// top-level key. Every other byte stays, a BOM included. null = the stamp already reads N.
+function stampFormat (text, to) {
+  if (topValue(text, 'version') === to) return null
+  const bom = text.charCodeAt(0) === 0xFEFF ? '\uFEFF' : ''
+  const lines = (bom ? text.slice(1) : text).split('\n')
+  const at = lines.findIndex(l => /^version[ \t\v\f\r]*:/.test(l))
+  if (at >= 0) {
+    lines[at] = lines[at].replace(/^(version[ \t\v\f\r]*:)([ \t]*)[^ \t#\r]*/, (_, k, sp) => `${k}${sp || ' '}${to}`)
+  } else {
+    const eol = lines[0].endsWith('\r') ? '\r' : ''
+    let key = lines.findIndex(l => /^[A-Za-z_][A-Za-z0-9_-]*[ \t\v\f\r]*:/.test(l))
+    if (key < 0) key = lines[lines.length - 1] === '' ? lines.length - 1 : lines.length
+    lines.splice(key, 0, `version: ${to}${eol}`)
+  }
+  return bom + lines.join('\n')
+}
+// Read back: the stamp reads N, once, and it is the one line that changed or was added.
+function stampProof (before, after, to) {
+  if (topValue(after, 'version') !== to || duplicateTopKeys(after).includes('version')) return false
+  const a = splitLines(before)
+  const b = splitLines(after)
+  if (b.length === a.length) return a.filter((l, i) => l !== b[i]).length === 1
+  const k = b.indexOf(`version: ${to}`)
+  return b.length === a.length + 1 && k >= 0 && [...b.slice(0, k), ...b.slice(k + 1)].join('\n') === a.join('\n')
 }
 
 // The status line rewritten in place — its key, spacing, quotes and any trailing comment
@@ -663,7 +869,7 @@ function proved (out, f, logText, logPath, tid, want, oldSection) {
 
 // The section's raw lines without the reader's link lines — every other line kept — and
 // the file's body under its title, joined in the reader's order; the section keeps its
-// heading and the link line. Line endings follow the Task file's own. A section the reader
+// heading and the link line. Line endings follow the spec file's own. A section the reader
 // sees no entries in keeps its lines (an old template comment) in place, link appended,
 // and the file is left as it is — log: null = do not write it.
 function splitOut (text, tid, logText, before) {
@@ -697,7 +903,7 @@ function splitOut (text, tid, logText, before) {
   }
 }
 
-// A Change Log file's body: everything under its `# TASK-N · Change Log` title.
+// A Change Log file's body: everything under its `# SPEC-N · Change Log` title.
 function fileBody (text) {
   const lines = text.replace(/^﻿/, '').split('\n').map(l => l.replace(/\r$/, ''))
   const first = lines.findIndex(l => l.trim() !== '')

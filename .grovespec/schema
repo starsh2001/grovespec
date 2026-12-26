@@ -5,33 +5,33 @@
 # top-level `version:` - the reader gate (missing/duplicate/unknown value, what
 # bumps the number, additive tolerance) is FORMATS.md "The format version".
 
-task.fm.required: id|name|role|status|blocked_by|tdd
-task.fm.optional: tdd_skip_reason|origin|refs
-task.fm.enum.role: skeleton|feature
-task.fm.enum.status: planned|in-progress|built
-task.fm.enum.origin: mapped
-task.sections: Overview|Requirements|Contract|AC|Subtasks|Change Log
+spec.fm.required: id|name|role|status|blocked_by|tdd
+spec.fm.optional: tdd_skip_reason|origin|refs
+spec.fm.enum.role: skeleton|feature
+spec.fm.enum.status: planned|in-progress|built
+spec.fm.enum.origin: mapped
+spec.sections: Overview|Requirements|Contract|AC|Change Log
 brief.fm.required: name
 brief.sections: Direction|Scope|Risks
 conventions.sections: Glossary|Common Rules
 review.fm.required: target|target_type|level|max_rounds|round|status
-review.fm.optional: nodes|strength|repeat|consecutive_passes|find_streak|plan_streak|no_new_streak|plan_clear_streak|current_item|item_phase|spec_digest|task_evidence_digest|source_evidence_digest|source_evidence_round|source_scope_digest|tree_evidence_mode|tree_evidence_digest|reviewed_commit|last_test|approved_by|tree_digest|phase|reopened_spec_digest
+review.fm.optional: nodes|strength|repeat|consecutive_passes|find_streak|plan_streak|no_new_streak|plan_clear_streak|current_item|item_phase|source_scope_digest|tree_evidence_mode|tree_evidence_digest|reviewed_commit|last_test|approved_by|tree_digest|phase
 review.enum.status: in-progress|passed|escalated
 review.enum.level: skip|light|standard|full
 review.enum.target_type: tree|result
 review.enum.approved_by: pending|human|machine
 review.enum.item_phase: plan|confirm
 
-# A confirmed finding in `open_issues` or `followups`. `kind` names WHERE the flaw
+# A confirmed finding in `open_issues`. `kind` names WHERE the flaw
 # lives; `category` alone decides blocking: a must-fix category blocks, a record
-# category never does (a defect in a record category parks in followups), and nobody
-# re-argues that per finding. Result reviews may block only on `defect`; spec/tree may
+# category never does (it is an issue), and nobody
+# re-argues that per finding. Result reviews may block only on `defect`; the tree may
 # also block on `contract-gap`; `concern` never blocks. `family` dedupes "the same
 # hole, new path". `category` is a FIELD, not prose - the handling is fixed per class.
 # (strength|repeat|consecutive_passes and the severity/gate fields are pre-0.13 legacy:
 # readable on decided records, refused on in-progress ones - reclassify those.)
 # One entry of `rounds` — a pass's COUNTABLE result, never the story of it. The round's
-# reasoning has its own home (<id>.round<N>.brief.md · .judge.md · .confirm.md); `note` is
+# reasoning has its own home (<id>.round<N>.brief.md · .plan.md · .confirm.md); `note` is
 # the one-line pointer to it. Unbounded, `note` became where the narrative actually lived:
 # one node's `rounds` reached 394 lines of block-scalar prose, and every later cold round
 # had to carry it. An entry is FLAT — every field on ONE line at the entry's own indent,
@@ -49,7 +49,7 @@ finding.enum.category: crash|requirement-unmet|normal-use-bug|easy-abuse|securit
 # --- Readability: the artifact is read by a PERSON in a Markdown renderer ---
 # These are the checkable part of FORMATS.md "How it reads when rendered". A rule with
 # no number is a rule nothing measures - and the measurement that forced these: one real
-# project's Change Log held 402 of its Task's 762 body lines, with a single entry of
+# project's Change Log held 402 of its spec's 762 body lines, with a single entry of
 # 2466 characters. The limits below are per LOGICAL BLOCK (one list item including its
 # own continuation lines but not its nested children; one paragraph) - counted in
 # characters, never in source lines, so hard-wrapping the source cannot game them.
@@ -72,3 +72,9 @@ read.jargon: PASS|FAIL|PARTIAL|UNSET|C<n>|D<n>|F<n>|R<n>|open_issues|followups|a
 # changes such a node proposes its split, and the person decides at the tree gate.
 node.contract.max: 60
 node.ac.max: 40
+
+# --- Code file size: a file past this that grew in the milestone is named by retro ---
+# Lines of one tracked product file (GroveSpec's own files and the spec documents excluded).
+# A milestone that keeps adding to a file already past it is piling work onto one place:
+# retro names it, and the next plan proposes a cleanup milestone — the person decides.
+code.file.max: 800
