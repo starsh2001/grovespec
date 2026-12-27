@@ -1,11 +1,11 @@
 // shared — the state every worktree of ONE repository shares (v0.19.0).
 //
-// A project's ledger is branch-local on purpose: tree, Tasks and gate records are
+// A project's ledger is branch-local on purpose: tree, specs and gate records are
 // committed with the code and merge with it. Worktrees of one repository therefore read
 // different ledgers at the same moment, and two facts fall between them:
 //   · ids — `grovespec id` derives the next number from what it can see, and a number
 //     another worktree handed out but has not committed yet is invisible to that scan:
-//     two worktrees got the same TASK-N and met again as a merge conflict;
+//     two worktrees got the same SPEC-N and met again as a merge conflict;
 //   · who is working a node — `next` reads only its own branch, so two worktrees started
 //     the same node at once.
 // Both live here, in ONE runtime-owned file under the git COMMON dir — the directory
@@ -67,7 +67,7 @@ export function sharedContext (root) {
 }
 
 const ISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$/
-const TARGET = /^(WP-[0-9]+|TASK-[0-9]+|tree)$/   // a package, or the whole tree (tree-wide steps); TASK-N: a claim an older runtime left
+const TARGET = /^(WP-[0-9]+|(?:SPEC|TASK)-[0-9]+|tree)$/   // a package, or the whole tree (tree-wide steps); SPEC-N · TASK-N: a claim an older runtime left
 const OID = /^([0-9a-f]{40}|[0-9a-f]{64})$/
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 

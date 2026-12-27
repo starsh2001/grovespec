@@ -14,7 +14,7 @@
 //                             build on top of.
 //
 // The last approve closes the package: its members' record status becomes `built`. Every
-// check runs BEFORE any write; the writes go Tasks → package → record, so an interrupted
+// check runs BEFORE any write; the writes go specs → package → record, so an interrupted
 // approval leaves the record pending and re-running approve completes it.
 import { duplicateNestedKeys, nestedValue, splitLines, topValue, listItemCount, completionProblems } from './core.mjs'
 import { writeAtomic, treeSkill } from './project.mjs'
@@ -82,7 +82,7 @@ function approveTree (P, human) {
     }
     try {
       if (scopeSeal !== sourceScopeDigest(P)) {
-        say(`tree: Task ref assignments changed after the cold tree verify — source_scope_digest mismatch; re-run the tree gate (${treeSkill(P.treeGateKind())})`)
+        say(`tree: spec ref assignments changed after the cold tree verify — source_scope_digest mismatch; re-run the tree gate (${treeSkill(P.treeGateKind())})`)
         return 2
       }
     } catch (e) {
@@ -94,7 +94,7 @@ function approveTree (P, human) {
   const hasEvidenceMode = hasTop(text, 'tree_evidence_mode')
   const hasEvidenceSeal = hasTop(text, 'tree_evidence_digest')
   if (!hasEvidenceMode && !hasEvidenceSeal) {
-    say(`tree: this pending legacy verdict has no tree evidence for the reviewed brief/Tasks/code — re-run the tree gate (${treeSkill(P.treeGateKind())}) before approving it`)
+    say(`tree: this pending legacy verdict has no tree evidence for the reviewed brief/specs/code — re-run the tree gate (${treeSkill(P.treeGateKind())}) before approving it`)
     return 2
   }
   if (hasEvidenceMode || hasEvidenceSeal) {
@@ -187,8 +187,8 @@ export function cmdApprove (P, n, human) {
   if (ts === null) { say(`GROVESPEC_NOW is not an ISO-8601 UTC timestamp: '${process.env.GROVESPEC_NOW}' — refused`); return 2 }
   const closed = repairing ? null : setFields(P.read(p.file), { status: 'closed', closed: ts })
   if (!repairing && closed === null) { say(`${p.file}  the frontmatter cannot take the close (status · closed must be there) — nothing was approved`); return 2 }
-  const gone = p.nodes.filter(t => P.read(P.taskPath(t)) === null)
-  if (gone.length) { say(`${n}: ${gone.join(' · ')} has no Task file — edit the package's nodes (or restore the node) before it closes`); return 2 }
+  const gone = p.nodes.filter(t => P.read(P.specPath(t)) === null)
+  if (gone.length) { say(`${n}: ${gone.join(' · ')} has no spec file — edit the package's nodes (or restore the node) before it closes`); return 2 }
 
   // ---- writes: the members, the package, then the record (a re-run completes them) ----
   for (const t of p.nodes) if (!setRecord(P, t, 'built')) { say(`${t}: cannot set its record status — frontmatter malformed (run grovespec validate); nothing more was written`); return 2 }

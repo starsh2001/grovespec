@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url'
 import {
   fmValue, treeRows, blockedIds, schValue, cfgValue, topValue,
   listItems, itemValue, splitLines, duplicateFrontmatterKeys, duplicateTopKeys,
-  duplicateNestedKeys, duplicateListItemKeys, frontmatterBoundaryProblem, MUST_FIX_CATEGORIES
+  duplicateNestedKeys, duplicateListItemKeys, frontmatterBoundaryProblem, MUST_FIX_CATEGORIES,
+  ID, useIdPrefix
 } from './core.mjs'
 
 const fwd = p => p.replace(/\\/g, '/')
@@ -101,15 +102,37 @@ export function findRoot () {
 // and WRITE project state too, and a boundary only one command respects is not a
 // boundary. Returns the refusal message, or null when this runtime may proceed.
 // No config at all = pre-init; each command answers that in its own words.
-export const FORMAT = '1'
-export function versionRefusal (root) {
+// Format 1 is what GroveSpec 0.x wrote — stamped `version: 1`, or no version line at all
+// (a pre-versioning install reads as format 1). Format 2 is GroveSpec 1.0's: nodes are
+// SPEC-N under paths.specs. A pre-release 1.0 install carries the same stamp with its nodes
+// still TASK-N under paths.tasks (tasksLayout) — so does a format-1 project between
+// `migrate packages` and `migrate specs`. This runtime moves both, so `migrate`
+// (migrating) reads them; every other command names the moves and stops.
+export const FORMAT = '2'
+const SPECS_MOVE = 'grovespec migrate specs'
+// A format-2 stamp over TASK-N nodes: the config still names paths.tasks (every template
+// before the rename wrote it, and `migrate specs` renames it) — or, with neither key, the
+// default docs/tasks/ is on disk.
+export function tasksLayout (root, text) {
+  if (cfgValue(text, 'paths', 'tasks') !== '') return true
+  if (cfgValue(text, 'paths', 'specs') !== '') return false
+  return existsSync(`${root}/docs/tasks`)
+}
+export function versionRefusal (root, { migrating = false } = {}) {
   let text
   try { text = readFileSync(`${root}/.grovespec/config.yaml`, 'utf8') } catch { return null }
   if (duplicateTopKeys(text).includes('version')) {
     return `${root}/.grovespec/config.yaml  top-level field 'version' appears more than once — the format boundary is ambiguous; keep it once, then re-run`
   }
   const v = topValue(text, 'version')
-  if (v === '' || v === FORMAT) return null                // '' = pre-versioning: validate advises, nothing refuses
+  if (v === FORMAT) {
+    if (migrating || !tasksLayout(root, text)) return null
+    return `${root}/.grovespec/config.yaml  version '${FORMAT}' with its nodes still TASK-N under paths.tasks — this runtime reads a node as a spec, SPEC-N under paths.specs. Move it once, between steps, and commit the run on its own: ${SPECS_MOVE} — it renames the node files and every reference to them`
+  }
+  if (v === '' || v === '1') {
+    if (migrating) return null
+    return `${root}/.grovespec/config.yaml  ${v === '' ? 'no version: line (a pre-versioning install)' : "version '1'"} — format 1, written by GroveSpec 0.x; this runtime reads format ${FORMAT}. Move it once, between steps, committing each run on its own: grovespec migrate changelog · grovespec migrate issues · grovespec migrate packages · ${SPECS_MOVE} — each says when it has nothing to move; packages stamps version: ${FORMAT} and specs renames the nodes`
+  }
   return `${root}/.grovespec/config.yaml  version '${v}' — this runtime reads format ${FORMAT} and answers nothing across that boundary: upgrade the runtime (or fix the stamp), then re-run`
 }
 
@@ -128,6 +151,14 @@ export class Project {
     this.root = findRoot()
     this.configPath = `${this.root}/.grovespec/config.yaml`
     this.configText = this.#read(this.configPath) ?? ''
+    // A project in format 1, or in format 2 with TASK-N nodes, is read only by `migrate` (the
+    // dispatcher refuses the rest): its nodes are TASK-N under paths.tasks. Format 2 — and a
+    // project with no config yet — names them SPEC-N under paths.specs. core's readers follow
+    // the prefix set here.
+    this.legacyIds = this.configText !== '' &&
+      (topValue(this.configText, 'version') !== FORMAT || tasksLayout(this.root, this.configText))
+    useIdPrefix(this.legacyIds ? 'TASK' : 'SPEC')
+    this.specsKey = this.legacyIds ? 'tasks' : 'specs'
     let schemaPath = `${this.root}/.grovespec/schema`
     if (!existsSync(schemaPath)) schemaPath = `${dirname(scriptDir())}/../schema`.replace(/\\/g, '/')
     this.schemaText = this.#read(fwd(schemaPath)) ?? ''
@@ -181,7 +212,7 @@ export class Project {
       }
       return `${this.root}/${v}`
     }
-    this.tasksDir = cfg('tasks', 'docs/tasks/')
+    this.specsDir = cfg(this.specsKey, `docs/${this.specsKey}/`)
     this.treePath = cfg('tree', 'docs/tree.md')
     this.briefPath = cfg('brief', 'docs/brief.md')
     this.convPath = cfg('conventions', 'docs/conventions.md')
@@ -223,7 +254,7 @@ export class Project {
     const asRel = p => p.slice(this.root.length + 1)
     const inside = (a, b) => a === b || a.startsWith(`${b}/`)
     const product = [['src', this.srcDir], ['tests', this.testsDir]]
-    const owned = [['review', this.reviewDir], ['tasks', this.tasksDir], ['tree', this.treePath], ['brief', this.briefPath],
+    const owned = [['review', this.reviewDir], [this.specsKey, this.specsDir], ['tree', this.treePath], ['brief', this.briefPath],
       ['conventions', this.convPath], ['ref', this.refDir], ['issues', this.issuesDir], ['packages', this.packagesDir],
       ['findings', this.findingsPath], ['restructuring', this.restructuringPath], ['requests', this.requestsPath]]
     const RUNTIME_NAMES = ['config.yaml', 'bin', 'schema', 'templates', 'VERSION', 'run.lock', 'packages.yaml',
@@ -270,24 +301,24 @@ export class Project {
   sch (key) { return schValue(this.schemaText, key) }
 
   // ---- tasks ----
-  taskFiles () {                                         // mirrors `ls TASK-*.md` (byte order)
+  specFiles () {                                         // mirrors `ls SPEC-*.md` (byte order)
     let names
-    try { names = readdirSync(this.tasksDir) } catch { return [] }
-    return names.filter(n => n.startsWith('TASK-') && n.endsWith('.md')).sort()
-      .map(n => `${this.tasksDir}/${n}`)
+    try { names = readdirSync(this.specsDir) } catch { return [] }
+    return names.filter(n => n.startsWith(`${ID}-`) && n.endsWith('.md')).sort()
+      .map(n => `${this.specsDir}/${n}`)
   }
   tidOf (file) { return file.slice(file.lastIndexOf('/') + 1).replace(/\.md$/, '') }
-  taskPath (tid) { return `${this.tasksDir}/${tid}.md` }
-  // A node's Change Log lives in a file of its own beside the Task (v0.28.0): every step
-  // and every cold reviewer reads the Task whole, and the history had grown to 35-60% of
-  // it. The Task's `## Change Log` section keeps one link line to this file.
-  changelogDir () { return `${this.tasksDir}/changelog` }
-  changelogPath (tid) { return `${this.tasksDir}/changelog/${tid}.md` }
+  specPath (tid) { return `${this.specsDir}/${tid}.md` }
+  // A node's Change Log lives in a file of its own beside the spec (v0.28.0): every step
+  // and every cold reviewer reads the spec whole, and the history had grown to 35-60% of
+  // it. The spec's `## Change Log` section keeps one link line to this file.
+  changelogDir () { return `${this.specsDir}/changelog` }
+  changelogPath (tid) { return `${this.specsDir}/changelog/${tid}.md` }
   changelogRel (tid) { return this.changelogPath(tid).slice(this.root.length + 1) }   // as a message names it
   changelogFiles () {
     let names
     try { names = readdirSync(this.changelogDir()) } catch { return [] }
-    return names.filter(n => n.startsWith('TASK-') && n.endsWith('.md')).sort()
+    return names.filter(n => n.startsWith(`${ID}-`) && n.endsWith('.md')).sort()
       .map(n => `${this.changelogDir()}/${n}`)
   }
   fm (file, key) {
@@ -295,7 +326,7 @@ export class Project {
     return t === null ? '' : fmValue(t, key)
   }
   fmOf (tid, key) {                                      // '' when the file is missing
-    const p = this.taskPath(tid)
+    const p = this.specPath(tid)
     return this.read(p) === null ? '' : fmValue(this.read(p), key)
   }
   statusOf (tid) { return this.fmOf(tid, 'status') }
@@ -321,7 +352,7 @@ export class Project {
     for (const key of duplicateTopKeys(this.configText)) {
       out.push(`${this.configPath}  top-level field '${key}' appears more than once — config routing would be ambiguous`)
     }
-    for (const parent of ['paths', 'review', 'milestone', 'packages']) {
+    for (const parent of ['paths', 'review', 'milestone', 'packages', 'publish']) {
       for (const key of duplicateNestedKeys(this.configText, parent)) {
         out.push(`${this.configPath}  ${parent} field '${key}' appears more than once — config routing would be ambiguous`)
       }
@@ -329,7 +360,7 @@ export class Project {
     for (const key of duplicateTopKeys(this.schemaText)) {
       out.push(`schema  field '${key}' appears more than once — validation rules would be ambiguous`)
     }
-    for (const file of this.taskFiles()) {
+    for (const file of this.specFiles()) {
       for (const key of duplicateFrontmatterKeys(this.read(file) ?? '')) {
         out.push(`${file}  frontmatter field '${key}' appears more than once — routing would be ambiguous`)
       }
@@ -351,9 +382,9 @@ export class Project {
   }
   frontmatterProblems () {
     const out = []
-    for (const file of this.taskFiles()) {
+    for (const file of this.specFiles()) {
       const problem = frontmatterBoundaryProblem(this.read(file) ?? '')
-      if (problem !== null) out.push(`${file}  ${problem} — Task state and routing cannot be read safely`)
+      if (problem !== null) out.push(`${file}  ${problem} — spec state and routing cannot be read safely`)
     }
     return out
   }
@@ -392,8 +423,8 @@ export class Project {
     const out = []
     for (const f of this.reviewFiles()) {
       let tid, lane
-      const m = f.match(/\/(TASK-[0-9]+)\.(verify|review)\.yaml$/)
-      if (m) { tid = m[1]; lane = m[2] === 'verify' ? 'spec' : 'result' } else if (f.endsWith('/tree.verify.yaml')) { tid = 'tree'; lane = 'tree' } else continue
+      const m = f.match(/\/(?:TASK|SPEC)-([0-9]+)\.(verify|review)\.yaml$/)
+      if (m) { tid = `${ID}-${m[1]}`; lane = m[2] === 'verify' ? 'spec' : 'result' } else if (f.endsWith('/tree.verify.yaml')) { tid = 'tree'; lane = 'tree' } else continue
       for (const it of listItems(this.read(f) ?? '', 'followups')) {
         out.push({
           tid,
@@ -448,7 +479,7 @@ export class Project {
       severity: issueSection(text, 'Severity'),
       type: issueSection(text, 'Type'),
       source: issueSection(text, 'Source'),
-      nodes: issueSection(text, 'Nodes').match(/\bTASK-[0-9]+\b/g) ?? []
+      nodes: issueSection(text, 'Nodes').match(new RegExp(`\\b${ID}-[0-9]+\\b`, 'g')) ?? []
     }
   }
   // The open ones — Status `Open` — are the parked backlog a plan picks from.
@@ -484,7 +515,7 @@ export class Project {
   // went unrecorded while the result seal already covered it).
   ownPaths () {
     const rel = p => p.slice(this.root.length + 1)
-    return ['.grovespec', rel(this.tasksDir), rel(this.treePath), rel(this.briefPath), rel(this.convPath),
+    return ['.grovespec', rel(this.specsDir), rel(this.treePath), rel(this.briefPath), rel(this.convPath),
       rel(this.refDir), rel(this.issuesDir), rel(this.packagesDir), rel(this.findingsPath), rel(this.restructuringPath), rel(this.requestsPath),
       rel(this.reviewDir), ...HOST_PATHS]
   }
@@ -493,9 +524,9 @@ export class Project {
   // ---- the tree gates (two questions, one record file) ----
   // Planned nodes and no tree record at all: the first decomposition (greenfield plan #0).
   // Later structure changes arm the gate through a fresh tree record (reopen tree).
-  hasSketch () { return this.read(this.treeYamlPath()) === null && this.taskFiles().some(f => this.fm(f, 'status') === 'planned') }
-  hasMapped () { return this.taskFiles().some(f => this.fm(f, 'origin') === 'mapped') }
-  // Any TASK-level gate record at all. Once node work has entered the gates, a mapped
+  hasSketch () { return this.read(this.treeYamlPath()) === null && this.specFiles().some(f => this.fm(f, 'status') === 'planned') }
+  hasMapped () { return this.specFiles().some(f => this.fm(f, 'origin') === 'mapped') }
+  // Any SPEC-level gate record at all. Once node work has entered the gates, a mapped
   // survey was accepted de facto — pre-fidelity-era projects mid-build must not
   // suddenly re-arm a gate they never had.
   nodeGateEvidence () {

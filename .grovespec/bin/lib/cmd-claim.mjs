@@ -60,10 +60,10 @@ const isLiveIn = live => w => live.some(x => samePath(x.path, w))
 const keyOf = c => `${c.project}\0${c.node}\0${c.done?.commit ?? ''}`
 
 // The nodes a claim covers: the members it recorded when it was taken. A claim an older
-// runtime wrote recorded none — the package file of that id here stands in; a TASK-N claim
+// runtime wrote recorded none — the package file of that id here stands in; a SPEC-N claim
 // (older still) is its node.
 const membersOf = (c, pst) => Array.isArray(c.nodes) ? c.nodes.filter(t => typeof t === 'string')
-  : /^TASK-[0-9]+$/.test(c.node) ? [c.node] : (pst.byId(c.node)?.nodes ?? [])
+  : /^(?:SPEC|TASK)-[0-9]+$/.test(c.node) ? [c.node.replace(/^TASK-/, 'SPEC-')] : (pst.byId(c.node)?.nodes ?? [])
 
 // Another worktree's hold on one of `nodes` through ANOTHER package (`id`'s own entry is the
 // id check's to answer; null = every entry counts): a live claim, or a done mark not merged

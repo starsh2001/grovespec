@@ -1,16 +1,17 @@
 ---
-id: TASK-2
+id: SPEC-2
 name: "storage (shared store)"
 role: feature
-status: done
+status: built
 origin: mapped
+refs: []
 blocked_by: []
 tdd: false
 tdd_skip_reason: "existing code, documented after the fact (brownfield); tests to follow"
 
 ---
 
-# TASK-2 · storage (shared store)
+# SPEC-2 · storage (shared store)
 
 > The one place expense records are read from and written to.
 
@@ -38,9 +39,5 @@ Other nodes (add/list/report) use storage by this contract alone, without seeing
 - (gap) `load()` raises on a broken/empty file — undefined in the contract
 - (gap) no lock on save/add_record — concurrent runs clobber — undefined in the contract
 
-## Subtasks
-- [x] load/save/add_record (storage.py)
-- [ ] tests for load (missing→`[]`) and append
-
 ## Change Log
-- 2026-06-04 — initial node. Froze the record shape, `amount` unit, missing-file behavior, and the "caller validates" split.
+- [changelog/SPEC-2.md](changelog/SPEC-2.md)

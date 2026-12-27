@@ -1,4 +1,4 @@
-"""CLI dispatcher (TASK-1, skeleton). Routes the first arg to a command.
+"""CLI dispatcher (SPEC-1, skeleton). Routes the first arg to a command.
 
 A skeleton has its own code: the COMMANDS table + dispatch below.
 """

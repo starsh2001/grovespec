@@ -19,6 +19,26 @@ export function splitLines (s) {
 // The bash sources write [[:space:]] with LC_ALL unset — in the C locale that class is
 // space · tab · VT · FF · CR (newline can't occur inside a line). One spelling for it:
 const SP = '[ \\t\\v\\f\\r]'
+
+// A node's id: SPEC-N — the tree is a spec tree and each node is a spec (GroveSpec 1.0,
+// format 2). Format 1 — and a pre-release 1.0 install — named the same node TASK-N, in
+// <paths.tasks>/TASK-N.md. The only command that reads those is `migrate` (the dispatcher refuses every other),
+// so Project sets the prefix from the config's format and these readers follow it — the
+// moves out of format 1 and `migrate specs` read the files as they still are.
+export let ID = 'SPEC'
+export function useIdPrefix (prefix) { ID = prefix }
+export const isNodeId = t => new RegExp(`^${ID}-[0-9]+$`).test(t)
+// Git history is never rewritten, so a commit subject names a node either way: `SPEC-N: `,
+// or `TASK-N: ` from before the move — the same node (migrate specs keeps every number).
+// commitNode gives the node it names under today's id, or null.
+export const NODE_COMMIT = /^(?:SPEC|TASK)-([0-9]+): /
+export const commitNode = s => { const m = NODE_COMMIT.exec(s); return m === null ? null : `SPEC-${m[1]}` }
+// A node's own file in a path git prints — today's `SPEC-N.md`, or the `TASK-N.md` it was
+// before the move (the directory then was <paths.tasks>, which the move renamed).
+export const ownNodeFile = (tid, f) => {
+  const n = tid.slice(tid.indexOf('-') + 1)
+  return f.endsWith(`/SPEC-${n}.md`) || f === `SPEC-${n}.md` || f.endsWith(`/TASK-${n}.md`) || f === `TASK-${n}.md`
+}
 export const isFence = l => new RegExp(`^---${SP}*$`).test(l)
 
 const reEscape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -335,7 +355,7 @@ export function jargonHits (text, tokens) {
 
 // Everything FORMATS.md "How it reads when rendered" states, measured. One short
 // phrase per fault, already aggregated — the caller prints them as one line per file,
-// because a wall-of-text Task would otherwise answer with a wall of text.
+// because a wall-of-text spec would otherwise answer with a wall of text.
 export function readabilityFindings (text, limits) {
   const { id = '', name = '', itemMax, paraMax, ledeMax, jargon = [] } = limits
   const raw = splitLines(text)
@@ -397,14 +417,14 @@ export function nodeSize (text) {
 }
 
 // tree.md → rows {tid, parent, depth}. Comment lines (#) skipped; an item is
-// `- TASK-N` alone on its line; depth = floor(leading SPACES / 2) (tabs count zero,
+// `- SPEC-N` alone on its line; depth = floor(leading SPACES / 2) (tabs count zero,
 // as in the bash original); parent = the last row seen one level up.
 export function treeRows (text) {
   const rows = []
   const stack = {}
   for (const l of splitLines(text)) {
     if (new RegExp(`^${SP}*#`).test(l)) continue
-    if (!new RegExp(`^${SP}*-${SP}*TASK-[0-9]+${SP}*$`).test(l)) continue
+    if (!new RegExp(`^${SP}*-${SP}*${ID}-[0-9]+${SP}*$`).test(l)) continue
     const depth = Math.floor((l.match(/^ */)[0].length) / 2)
     const tid = l.replace(new RegExp(`^${SP}*-${SP}*`), '').replace(new RegExp(`${SP}*$`), '')
     const parent = depth > 0 ? (stack[depth - 1] ?? '') : ''
@@ -426,7 +446,7 @@ export function treeStrictProblems (text) {
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i]
     if (new RegExp(`^${SP}*#`).test(l)) continue
-    if (!new RegExp(`^${SP}*-${SP}*TASK-[0-9]+${SP}*$`).test(l)) continue
+    if (!new RegExp(`^${SP}*-${SP}*${ID}-[0-9]+${SP}*$`).test(l)) continue
     const lead = l.match(/^[ \t\v\f\r]*/)[0]
     const tid = l.replace(new RegExp(`^${SP}*-${SP}*`), '').replace(new RegExp(`${SP}*$`), '')
     if (/[^ ]/.test(lead)) out.push(`${i + 1}: indent uses tabs/odd whitespace — exactly 2 spaces per depth`)
@@ -443,7 +463,7 @@ export function treeStrictProblems (text) {
   return out
 }
 
-// tree.md lines validate rejects: not empty, not `#`/`<!--`, not a `- TASK-N` item.
+// tree.md lines validate rejects: not empty, not `#`/`<!--`, not a `- SPEC-N` item.
 // Returns ["<lineno>: <line>", ...] (1-based, as awk NR).
 export function badTreeLines (text) {
   const out = []
@@ -453,15 +473,15 @@ export function badTreeLines (text) {
     if (new RegExp(`^${SP}*$`).test(l)) continue
     if (new RegExp(`^${SP}*#`).test(l)) continue
     if (/^<!--/.test(l)) continue
-    if (!new RegExp(`^${SP}*-${SP}*TASK-[0-9]+${SP}*$`).test(l)) out.push(`${i + 1}: ${l}`)
+    if (!new RegExp(`^${SP}*-${SP}*${ID}-[0-9]+${SP}*$`).test(l)) out.push(`${i + 1}: ${l}`)
   }
   return out
 }
 
-// blocked_by value "[TASK-2, TASK-3]" → ["TASK-2","TASK-3"] (strip []/spaces, split on
-// commas, keep only TASK-N tokens — anything else is simply not a dependency).
+// blocked_by value "[SPEC-2, SPEC-3]" → ["SPEC-2","SPEC-3"] (strip []/spaces, split on
+// commas, keep only SPEC-N tokens — anything else is simply not a dependency).
 export function blockedIds (value) {
-  return value.replace(/[[\] ]/g, '').split(',').filter(t => /^TASK-[0-9]+$/.test(t))
+  return value.replace(/[[\] ]/g, '').split(',').filter(isNodeId)
 }
 
 // schema line `key: a|b|c` → value; pipes() splits it.
@@ -479,7 +499,7 @@ export const pipes = s => s.split('|').map(t => t.trim()).filter(t => t !== '')
 
 // Rewrite ONE frontmatter field in place. Works on the raw text — every other line keeps
 // its bytes, and the edited line keeps its own line ending — so changing `status` in a
-// CRLF Task file does not rewrite the whole file. null = no frontmatter, or no such key
+// CRLF spec file does not rewrite the whole file. null = no frontmatter, or no such key
 // (the caller decides whether that is an error).
 // A leading BOM is preserved, not part of the fence: the READERS strip it (splitLines),
 // so a BOM'd task passed validate — and then this writer, checking the raw first line,
@@ -818,8 +838,8 @@ export function itemStuck (text) {
   return tries.length >= 2 && tries.slice(-2).every(it => unq(itemValue(it, 'outcome')) === 'fail')
 }
 
-// config value: an INDENTED `key: value` line (first hit anywhere — the flat paths:
-// entries are the only indented keys the callers ask for), inline #comment stripped.
+// config value: the `key:` directly under the top-level `parent:` block ('' when either
+// is missing or appears twice), inline #comment stripped.
 export function cfgValue (text, parent, key) {
   return nestedValue(text, parent, key)
 }

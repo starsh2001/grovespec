@@ -11,3 +11,4 @@
 
 ### Structure
 {Where code · tests · docs · resources · scripts · deploy files go, how modules split, where shared code goes. Greenfield: from the structure profile (.grovespec/templates/profiles/<config profile>.md) for this stack, then a "Deviations" list of what the person changed. Brownfield: the layout as found. The tree shows the pattern with one or two example names (`commands/  sync.py  …`), never one entry per feature.}
+- Placeholders (stand-ins the product will replace) follow FORMATS.md "Placeholders": `.placeholder.` in the file name or a `placeholder/` directory, `PLACEHOLDER:` on a line of code or copy; the final spec goes in the Contract of the node that uses it.

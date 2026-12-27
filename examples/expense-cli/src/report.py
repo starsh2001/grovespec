@@ -1,4 +1,4 @@
-"""report command (TASK-5). Totals by category, then a grand total. Consumes storage."""
+"""report command (SPEC-5). Totals by category, then a grand total. Consumes storage."""
 import storage
 
 

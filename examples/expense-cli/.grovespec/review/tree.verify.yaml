@@ -6,18 +6,15 @@ target_type: tree
 level: standard
 find_streak: 2
 max_rounds: 30
+tree_evidence_mode: fidelity
 
-round: 2
-no_new_streak: 2
+round: 1
+no_new_streak: 1
 status: passed
 approved_by: human
 
 rounds:
   - n: 1
-    phase: find
-    outcome: n/a
-    found: { must_fix: 0, recorded: 0 }
-  - n: 2
     phase: find
     outcome: n/a
     found: { must_fix: 0, recorded: 0 }

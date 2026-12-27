@@ -9,8 +9,8 @@
 //     is a ruling only a human can make: an escalation, and the tree gate (a
 //     decomposition is a scope choice);
 //   · it names one step and stops. Repetition belongs to the caller (a fresh session per
-//     step keeps each step's context bounded — the review and the fix of a package never
-//     inherit the session that built it).
+//     step keeps each step's context bounded — a package's fix never inherits the session
+//     that built and reviewed it).
 // Order (redesign phase 2): the tree gate → a hotfix's alignment → the packages (open ones
 // before planned, `after` honoured, by number) → the terminal (retro · plan · nothing).
 // --auto changes one thing here: the all-done terminal ends on a record-only legacy
@@ -21,6 +21,7 @@
 import { RECORD_CATEGORIES } from './core.mjs'
 import { treeGateMsg, treeSkill } from './project.mjs'
 import { freshSignals, planSaw, hotfixState } from './cmd-fresh.mjs'
+import { versionHint } from './cmd-release.mjs'
 import { packageState, phaseOf, startBlock, startBlockText } from './packages.mjs'
 import { retroOwed } from './cmd-retro.mjs'
 import { claimState, holderText, doneText, releaseHint, abandonHint, memberText, MERGE_FIRST } from './cmd-claim.mjs'
@@ -94,6 +95,20 @@ export const stepLine = (p, step) => step === 'approve'
   : `next: ${p.id} ${step} → ${SKILL[step]}${SKILL[step] === 'grovespec-package' ? ` (model: ${p.model})` : ''}`
 
 export function cmdNext (P, auto) {
+  const a = nextAnswer(P, auto)
+  for (const l of a.lines) say(l)
+  return a.runnable ? 0 : 1
+}
+
+// The answer as data — what `next` prints is its `lines`, and `status --json` carries the
+// whole of it, so a program reads the one routing instead of re-deriving it (FORMATS.md
+// "`status --json`"). kind: tree · align · package · retro · plan (runnable) — waiting ·
+// blocked · nothing · unreadable (not). A package answer names its step and, unless the
+// step is the machine's approve, the skill that runs it.
+export function nextAnswer (P, auto) {
+  const lines = []
+  const say = s => lines.push(s)
+  const answer = (runnable, kind, more = {}) => ({ runnable, kind, target: null, step: null, skill: null, ...more, lines })
   // Worktree claims (v0.19.0), read lazily and once: what another worktree of this
   // repository holds — a package, one it closed on a branch not merged here, or the tree —
   // is never picked here. Unreadable is a stop, never an empty list.
@@ -102,7 +117,7 @@ export function cmdNext (P, auto) {
   const unreadable = (state = true) => {
     if (state) say(claims().broken)
     say('nothing decidable — whether another worktree holds a package or the tree cannot be read; fix that, then re-run')
-    return 1
+    return answer(false, 'unreadable')
   }
   // A tree-wide step (tree gate · retro · plan) waits while another worktree holds the tree.
   const treeHeld = what => {
@@ -110,7 +125,7 @@ export function cmdNext (P, auto) {
     const t = claims().tree()
     if (t === null) return null
     say(`nothing runnable — ${what} is due, but another worktree holds the tree-wide step: ${holderText(t)} — ${releaseHint('tree')}`)
-    return 1
+    return answer(false, 'blocked', { target: 'tree' })
   }
 
   if (P.treeGatePending()) {
@@ -122,13 +137,13 @@ export function cmdNext (P, auto) {
       say(kind === 'fidelity'
         ? '  tree     survey passed its cold fidelity verify — look at the mapped tree, then: grovespec approve tree --human'
         : '  tree     decomposition passed its cold verify — first cycle: look at the tree; re-verify: look at the delta since your last approval (the verify record and step report name it), then: grovespec approve tree --human')
-      return 1
+      return answer(false, 'waiting', { target: 'tree' })
     }
     const stop = treeHeld(`the ${kind === 'fidelity' ? 'survey fidelity' : 'decomposition'} gate (${treeSkill(kind)} on the tree)`)
     if (stop !== null) return stop
     say(`next: tree → ${treeSkill(kind)} (the ${kind === 'fidelity' ? 'survey fidelity' : 'decomposition'} gate)`)
     say(`  ${treeGateMsg(P)}`)
-    return 0
+    return answer(true, 'tree', { target: 'tree', skill: treeSkill(kind) })
   }
 
   // A hotfix outranks package work (v0.29.0): it changed the product ahead of the spec, so
@@ -137,20 +152,20 @@ export function cmdNext (P, auto) {
   const hf = hotfixState(P)
   if (hf.broken !== null) {
     say(`nothing decidable — whether a hotfix still owes its alignment cannot be read (${hf.broken}); fix git, then re-run`)
-    return 1
+    return answer(false, 'unreadable')
   }
   if (hf.owed.length) {
-    const stop = treeHeld('a hotfix alignment (grovespec-revise §D)')
+    const stop = treeHeld('a hotfix alignment (grovespec-revise §C)')
     if (stop !== null) return stop
-    say(`next: align — ${hf.owed.length} hotfix commit(s) changed the product ahead of its spec: ${hf.owed.map(c => `${c.h.slice(0, 7)} "${c.s.slice('hotfix: '.length)}"`).join(' · ')}; bring the owners' specs to what the code now does, then commit as align <sha7>: … (grovespec-revise §D — grovespec fresh names and grades the owners)`)
-    return 0
+    say(`next: align — ${hf.owed.length} hotfix commit(s) changed the product ahead of its spec: ${hf.owed.map(c => `${c.h.slice(0, 7)} "${c.s.slice('hotfix: '.length)}"`).join(' · ')}; bring the owners' specs to what the code now does, then commit as align <sha7>: … (grovespec-revise §C — grovespec fresh names and grades the owners)`)
+    return answer(true, 'align', { target: 'tree', skill: 'grovespec-revise' })
   }
 
   const st = packageState(P)
   if (st.problems.length) {
     for (const m of st.problems) say(m)
     say('nothing decidable — fix the package problem above, then re-run')
-    return 1
+    return answer(false, 'unreadable')
   }
   const queue = packageQueue(P, st)
   if (queue.length && claims().broken !== null) return unreadable()
@@ -180,13 +195,14 @@ export function cmdNext (P, auto) {
     say(stepLine(pick.p, pick.step))
     if (pick.p.title !== '') say(`  ${pick.p.title}`)
     sayAlso()
-    return 0
+    const skill = SKILL[pick.step] ?? null
+    return answer(true, 'package', { target: pick.p.id, step: pick.step, skill, ...(skill === 'grovespec-package' ? { model: pick.p.model } : {}) })
   }
   if (queue.length) {
     if (waiting.length && !blocked.length && !held.length && !landed.length) {
       say('nothing runnable — waiting on you (a ruling no mode takes):')
       for (const w of waiting) say(`  ${w}`)
-      return 1
+      return answer(false, 'waiting')
     }
     const kinds = []
     if (blocked.length) kinds.push('blocked')
@@ -195,7 +211,7 @@ export function cmdNext (P, auto) {
     if (landed.length) kinds.push('closed on a branch not merged here')
     say(`nothing runnable — every remaining package is ${kinds.length > 1 ? `${kinds.slice(0, -1).join(', ')} or ${kinds.at(-1)}` : kinds[0]}:`)
     for (const b of [...blocked, ...waiting, ...held, ...landed]) say(`  ${b}`)
-    return 1
+    return answer(false, 'blocked')
   }
 
   const ids = P.treeIds()
@@ -206,53 +222,55 @@ export function cmdNext (P, auto) {
       const stop = treeHeld('the first planning pass (grovespec-plan)')
       if (stop !== null) return stop
       say('next: plan — the tree is empty; the first planning pass lays it (grovespec-plan)')
-      return 0
+      return answer(true, 'plan', { target: 'tree', skill: 'grovespec-plan' })
     }
     say('nothing runnable — the tree is empty (run grovespec-init)')
-    return 1
+    return answer(false, 'nothing')
   }
   // Every package closed. Before anything routes to plan, the milestone owes its CLOSING
   // LOOK (v0.16.0): package-scoped gates miss defects composed across packages. A retro is
-  // owed when TASK- work landed since the last retro record; it never reopens anything.
+  // owed when SPEC- work landed since the last retro record; it never reopens anything.
   const ro = retroOwed(P)
   if (ro.broken !== null) {
     say(`nothing decidable — every package is closed but the retro owed-state cannot be computed (${ro.broken}); repair that, then re-run`)
-    return 1
+    return answer(false, 'unreadable')
   }
   if (ro.owed) {
     const stop = treeHeld("the milestone's retrospective (grovespec-retro)")
     if (stop !== null) return stop
-    say(`next: retro — every package is closed, and ${ro.work.length} TASK commit(s) landed since ${ro.anchor === null ? 'the milestone began' : `retro-${ro.n}`}; the milestone owes its closing look before the next plan (grovespec-retro)`)
-    return 0
+    say(`next: retro — every package is closed, and ${ro.work.length} SPEC commit(s) landed since ${ro.anchor === null ? 'the milestone began' : `retro-${ro.n}`}; the milestone owes its closing look before the next plan (grovespec-retro)`)
+    return answer(true, 'retro', { target: 'tree', skill: 'grovespec-retro' })
   }
   const { sig, parts, recordOnly, saw, quiet, due } = parkedWork(P, st, auto)
   if (due) {
     const stop = treeHeld('a planning pass (grovespec-plan)')
     if (stop !== null) return stop
     say(`next: plan — every package is closed, parked work awaits: ${parts.join(' · ')}${auto && recordOnly ? ` (+ ${recordOnly} record-only item(s), on your pick)` : ''} (grovespec-plan)`)
-    return 0
+    return answer(true, 'plan', { target: 'tree', skill: 'grovespec-plan' })
   }
   // EVERY quiet terminal must say what it did NOT look at.
   if (sig.broken !== null) {
     say(`nothing decidable — every package is closed but history cannot be classified (${sig.broken}); fix git, then re-run`)
-    return 1
+    return answer(false, 'unreadable')
   }
   const blind = !sig.repo ? ''
     : sig.nested ? ' — committed hand-edits not classified (nested in a larger repository; grovespec fresh states the boundary)'
     : sig.adoption === null ? ' — committed hand-edits not classified (no adoption anchor in history; grovespec fresh states the boundary)'
     : ''
+  // A version is the person's to start (0.33.0): offered only while work was built since the last one.
+  const ver = versionHint(P)
   if (saw !== null) {
-    say(`nothing runnable — every package is closed; the parked work (${parts.join(' · ')}) is what ${saw} ruled on, untouched since — grovespec-plan when you want to pick from it again${blind}`)
-    return 1
+    say(`nothing runnable — every package is closed; the parked work (${parts.join(' · ')}) is what ${saw} ruled on, untouched since — grovespec-plan when you want to pick from it again${ver}${blind}`)
+    return answer(false, 'nothing')
   }
   if (quiet) {
-    say(`nothing runnable — every package is closed; parked: ${parts.join(' · ')} — none opens a milestone (no request you put off, nothing critical); grovespec-plan when you want to pick from it${blind}`)
-    return 1
+    say(`nothing runnable — every package is closed; parked: ${parts.join(' · ')} — none opens a milestone (no request you put off, nothing critical); grovespec-plan when you want to pick from it${ver}${blind}`)
+    return answer(false, 'nothing')
   }
   if (auto && recordOnly > 0) {
-    say(`nothing runnable — every package is closed; the record list holds ${recordOnly} improvement/harmless item(s), worked only on your pick (grovespec-plan when you want them)${blind}`)
-    return 1
+    say(`nothing runnable — every package is closed; the record list holds ${recordOnly} improvement/harmless item(s), worked only on your pick (grovespec-plan when you want them)${ver}${blind}`)
+    return answer(false, 'nothing')
   }
-  say(`nothing runnable — every package is closed${blind}`)
-  return 1
+  say(`nothing runnable — every package is closed${ver}${blind}`)
+  return answer(false, 'nothing')
 }

@@ -1,16 +1,17 @@
 ---
-id: TASK-1
+id: SPEC-1
 name: "expense-cli (CLI dispatcher)"
 role: skeleton
-status: done
+status: built
 origin: mapped
+refs: []
 blocked_by: []
 tdd: false
-tdd_skip_reason: "thin dispatcher; behavior is covered by the command tasks' tests"
+tdd_skip_reason: "thin dispatcher; behavior is covered by the command nodes' tests"
 
 ---
 
-# TASK-1 · expense-cli (CLI dispatcher)
+# SPEC-1 · expense-cli (CLI dispatcher)
 
 > Reads the first argument and hands the rest to the matching command.
 
@@ -34,8 +35,5 @@ The entry point. `python src/cli.py <command> ...` reads the first arg and route
 - the command's return value becomes the exit code
 - (gap) an exception thrown inside a command isn't caught by the dispatcher — undefined in the contract
 
-## Subtasks
-- [x] command table + dispatch (cli.py)
-
 ## Change Log
-- 2026-06-04 — initial node. Skeleton dispatcher; its code is the `COMMANDS` table + dispatch (a skeleton has its own code).
+- [changelog/SPEC-1.md](changelog/SPEC-1.md)

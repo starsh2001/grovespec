@@ -1,4 +1,4 @@
-"""Shared store (TASK-2). Expenses as a list of records in one JSON file.
+"""Shared store (SPEC-2). Expenses as a list of records in one JSON file.
 
 record shape: {"date": "YYYY-MM-DD", "category": str, "amount": int, "note": str}
 - amount is a whole-won (KRW) integer. No decimals/cents.

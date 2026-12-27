@@ -1,7 +1,7 @@
 // uninstall — clean removal of the TOOL, never the project's history (v0.15.0).
 // The definition this command encodes: the runtime and the
 // skills leave; the LEDGER stays — gate records (paths.review), waits.yaml,
-// config.yaml, and everything under docs/ (tree · tasks · ref · brief) are the
+// config.yaml, and everything under docs/ (tree · specs · ref · brief) are the
 // project's memory, all plain markdown/YAML, readable with no tool installed. A
 // methodology switch hands the next tool exactly these files as its brownfield
 // input, so deleting them wholesale is destroying history, not uninstalling
@@ -71,7 +71,7 @@ export function cmdUninstall (P, flags, removeHooks) {
     say(`kept — the project's history, readable with no tool: ${kept.length ? kept.join(' · ') : '(no ledger files were present)'} and everything under docs/`)
     say('these are plain markdown/YAML; a next methodology reads them as its brownfield input. --purge deletes the .grovespec ledger too.')
   } else {
-    say('the .grovespec ledger is gone with the tool; docs/ (tree · tasks · ref · brief) was not touched — it is the project\'s, not the tool\'s')
+    say('the .grovespec ledger is gone with the tool; docs/ (tree · specs · ref · brief) was not touched — it is the project\'s, not the tool\'s')
   }
   return 0
 }

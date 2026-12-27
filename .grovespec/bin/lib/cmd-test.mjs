@@ -137,7 +137,7 @@ export function cmdTest (P, id) {
   }
   const cmd = testCommand(P)
   if (cmd === '') {
-    say('config review.test is empty — the first grovespec-review derives it from the stack and writes it back (grovespec-review §1)')
+    say('config review.test is empty — the build derives it from the stack with its first tests and writes it back (grovespec-package §2b)')
     return 1
   }
   say(`$ ${cmd}`)

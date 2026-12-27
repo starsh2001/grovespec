@@ -1,16 +1,17 @@
 ---
-id: TASK-3
+id: SPEC-3
 name: "add command"
 role: feature
-status: done
+status: built
 origin: mapped
-blocked_by: [TASK-2]
+refs: []
+blocked_by: [SPEC-2]
 tdd: false
 tdd_skip_reason: "existing code, documented after the fact (brownfield); tests to follow"
 
 ---
 
-# TASK-3 · add command
+# SPEC-3 · add command
 
 > Records one new expense.
 
@@ -28,7 +29,7 @@ Records one new expense. `add <YYYY-MM-DD> <category> <amount> [note]` → build
 - Invariant: `amount` is converted with `int()` (whole won, matches storage). A record is saved only via storage's `add_record`.
 - Responsibility: add shapes the record to storage's contract (storage doesn't validate). *Value* validity (date format, amount numeric) is NOT checked by the current code.
 
-(Consumes storage — see `blocked_by: [TASK-2]`. The parent is in tree.md, not here.)
+(Consumes storage — see `blocked_by: [SPEC-2]`. The parent is in tree.md, not here.)
 
 ## AC
 - ≥3 args → builds a record and appends it via storage
@@ -37,9 +38,5 @@ Records one new expense. `add <YYYY-MM-DD> <category> <amount> [note]` → build
 - (gap) non-numeric `amount` crashes at `int()` — undefined in the contract
 - (gap) `date` format isn't validated — any string is stored — undefined in the contract
 
-## Subtasks
-- [x] parse args → record → storage.add_record (add.py)
-- [ ] tests: too-few-args, normal add
-
 ## Change Log
-- 2026-06-04 — initial node. blocked_by storage (TASK-2). Input-validation gaps (amount/date) left marked.
+- [changelog/SPEC-3.md](changelog/SPEC-3.md)

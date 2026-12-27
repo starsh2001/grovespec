@@ -1,24 +1,23 @@
 // Work packages — the only unit of work (redesign phase 2, 2026-12-15). A package is one
 // file, `<paths.packages>/WP-N.md`: the board's Epic, its works the Stories. A plan writes
 // its goal, works, stage, model, nodes and `after`; the runtime alone writes `status`,
-// `scope`, `opened` and `closed`, and the record status of the member Tasks it moves
+// `scope`, `opened` and `closed`, and the record status of the member specs it moves
 // (planned → in-progress at start, → built at the last approve, back at a drop).
 //
 // The gate is the package's, not the node's: one result record per package
-// (`<paths.review>/WP-N.review.yaml`), one cycle diff (the members' `TASK-N:` commits after
+// (`<paths.review>/WP-N.review.yaml`), one cycle diff (the members' `SPEC-N:` commits after
 // `start WP-N:`), one seal and one decision. A node keeps its spec, its Change Log and the
 // record status the packages give it — nothing a node passes on its own.
 //
 // Core-only imports on purpose: git.mjs (the result seal) reads this, below the commands.
-import { fmValue, splitLines, listItemCount } from './core.mjs'
+import { fmValue, splitLines, listItemCount, isNodeId } from './core.mjs'
 
 export const PACKAGE_ID = /^WP-[0-9]+$/
-export const RECORD = ['planned', 'in-progress', 'built']
 export const STAGES = ['intent', 'prototype', 'main', 'release', 'quality']
 export const STATUSES = ['planned', 'open', 'review', 'fix', 'closed', 'dropped']
 export const LIVE = ['open', 'review', 'fix']
 export const WORK_STATUSES = ['Todo', 'In Progress', 'Review', 'Done']
-const TID = /^TASK-[0-9]+$/
+const TID = { test: isNodeId }
 const ISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$/
 
 // The clock, pinnable for tests (GROVESPEC_NOW); null = malformed.
@@ -29,7 +28,7 @@ export function now () {
 }
 
 const unq = s => s.trim().replace(/^'(.*)'$/, '$1')
-// `[TASK-5, TASK-6]` → ['TASK-5', 'TASK-6'] — every token kept, so validate can name a bad one.
+// `[SPEC-5, SPEC-6]` → ['SPEC-5', 'SPEC-6'] — every token kept, so validate can name a bad one.
 export const flowList = v => unq(v).replace(/^\[|\]$/g, '').split(',').map(t => t.trim()).filter(Boolean)
 export const packagePath = (P, id) => `${P.packagesDir}/${id}.md`
 export const numOf = id => Number(id.slice(3))
@@ -37,7 +36,7 @@ export const numOf = id => Number(id.slice(3))
 export function packageFiles (P) {
   let names
   try { names = P.listDir(P.packagesDir) } catch { return [] }
-  return names.filter(n => /^WP-[0-9]+\.md$/.test(n)).sort((a, b) => numOf(a) - numOf(b)).map(n => `${P.packagesDir}/${n}`)
+  return names.filter(n => /^WP-[0-9]+\.md$/.test(n)).sort((a, b) => numOf(a.slice(0, -3)) - numOf(b.slice(0, -3))).map(n => `${P.packagesDir}/${n}`)
 }
 
 // The works: `### W<n> <title>` under `## Works`, each with `- Status:` · `- Nodes:` · `- Issues:`.
@@ -94,7 +93,7 @@ export function packageState (P) {
     if (!STATUSES.includes(p.status)) problems.push(`${at}  status '${p.status}' invalid → use ${STATUSES.join('|')} (the runtime writes it)`)
     if (p.model === '') problems.push(`${at}  'model' is empty — a package names the model that builds it`)
     if (p.nodes.length === 0) problems.push(`${at}  'nodes' is empty — a package builds or changes at least one node`)
-    for (const t of p.nodes) if (!TID.test(t)) problems.push(`${at}  '${t}' in 'nodes' is not a TASK id`)
+    for (const t of p.nodes) if (!TID.test(t)) problems.push(`${at}  '${t}' in 'nodes' is not a SPEC id`)
     for (const a of p.after) {
       if (!PACKAGE_ID.test(a)) problems.push(`${at}  '${a}' in 'after' is not a WP id`)
       else if (a === p.id) problems.push(`${at}  'after' names the package itself`)
@@ -141,7 +140,7 @@ export function startBlock (P, st, p) {
   for (const t of p.nodes) {
     const q = st.openOf(t)
     if (q !== null) return { kind: 'busy', t, q }
-    for (const b of P.blockedIdsOf(P.taskPath(t))) {
+    for (const b of P.blockedIdsOf(P.specPath(t))) {
       if (P.statusOf(b) === 'built' || p.nodes.includes(b)) continue
       const by = st.packages.find(x => x !== p && (x.live || x.status === 'planned') && x.nodes.includes(b)) ?? null
       return { kind: 'blocked', t, b, was: P.statusOf(b) || 'missing', by }

@@ -47,11 +47,11 @@ So that another node can use this one *without seeing the internals*:
 - `role`: skeleton if it holds children, feature if it's actual behavior.
 - `blocked_by`: the number of a shared node it uses — **never its own descendant**. A parent already comes before its children, so a facade that calls every module it holds lists none of them (`validate` refuses it: the two would wait on each other).
 - `refs: []` — a brownfield survey is grounded in code, not an intent record. Write the explicit empty list even when brought-in docs exist; doc↔code disagreements become issues, not the mapped node's source criteria.
-- `tdd`: existing code is usually `false` + `tdd_skip_reason` ("existing code, documenting the contract after the fact; tests to follow"). Validation·test gaps go unchecked in the AC·Subtasks.
+- `tdd`: existing code is usually `false` + `tdd_skip_reason` ("existing code, documenting the contract after the fact; tests to follow").
 
-### 6. Write the tree·Tasks
+### 6. Write the tree · specs
 - `tree.md`: the real structure as-is, by id (don't invent intermediate layers).
-- Each node's Task: follow the template/FORMATS for format; here, fill only the *content* (concept·contract), in `config.language`.
+- Each node's spec: follow the template/FORMATS for format; here, fill only the *content* (concept·contract), in `config.language`.
 
 ### 7. Risks·conventions (code facts only)
 - *Global invariants* confirmed from the code (e.g. amount units, time zone) → `conventions.md`. For brownfield, don't leave it empty — facts *the code guarantees* may be written (they're facts, not hypotheses).
@@ -60,7 +60,7 @@ So that another node can use this one *without seeing the internals*:
 - **Risks vs findings — don't blur them.** A brief *risk* is *where it might break* (standing danger that shapes future work). A concrete *defect you can already point at* (a bug · a duplication · a doc↔code clash · a structural tangle) is **not** a risk — it goes in the backlog (step 8) with a fix-path.
 
 ### 8. Park the findings (issues)
-Everything the mapping turned up that's *wrong with* the code — gathered from steps 1·3·4 and `ref-docs.md`'s doc↔code check — becomes one issue each, one family to an issue: `node .grovespec/bin/grovespec.mjs issue add --type bug|improvement --severity low|medium|high|critical --source "survey — <where>" --nodes TASK-… <title>` (the severity by FORMATS.md "Issues" — it decides whether the issue can open a milestone), the description on stdin (`FORMATS.md` "Issues"). A bug is `bug`; a duplication, a doc↔code mismatch (say which side is wrong) and structural debt (name the split·merge·move) are `improvement`.
+Everything the mapping turned up that's *wrong with* the code — gathered from steps 1·3·4 and `ref-docs.md`'s doc↔code check — becomes one issue each, one family to an issue: `node .grovespec/bin/grovespec.mjs issue add --type bug|improvement --severity low|medium|high|critical --source "survey — <where>" --nodes SPEC-… <title>` (the severity by FORMATS.md "Issues" — it decides whether the issue can open a milestone), the description on stdin (`FORMATS.md` "Issues"). Every `high` or `critical` candidate goes first to the defender, all in one batch (`../../grovespec-review/references/reviewers.md` §The defender): only what it rules must-fix is filed at that severity, the rest at `medium` or `low`. A bug is `bug`; a duplication, a doc↔code mismatch (say which side is wrong) and structural debt (name the split·merge·move) are `improvement`.
 The tree stays all-`built` (reality); the issues hold the work to make it *right*.
 
 ## When done

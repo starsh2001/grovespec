@@ -25,15 +25,13 @@ function blockOf (text, key) {
 // A fresh cycle runs under the CURRENT rules: the 0.13 counters replace whatever a
 // legacy record carried (strength/repeat are not copied forward — nothing reads them,
 // and a fresh cycle wearing dead knobs would look configured by them). An explicit
-// per-node counter in the old record carries over; a gap is filled from the PROJECT
-// CONFIG for this gate (verify: for spec/tree · review: for result), template default
+// counter in the old record carries over; a gap is filled from the PROJECT
+// CONFIG for the tree gate (verify:), template default
 // last — a runtime-invented 2 must never masquerade as the user's setting. Returns
 // { text, counters } so the caller can NAME what it wrote.
 function freshCycle (P, text, keep = {}) {
-  const targetType = topValue(text, 'target_type')
-  const block = targetType === 'result' ? 'review' : 'verify'
   const cfgInt = key => {
-    const v = cfgValue(P.configText, block, key)
+    const v = cfgValue(P.configText, 'verify', key)
     return /^[0-9]+$/.test(v) ? v : null
   }
   const head = ['target', 'target_type', 'level', 'find_streak', 'plan_streak', 'max_rounds']
@@ -44,7 +42,6 @@ function freshCycle (P, text, keep = {}) {
     if (!head.some(l => l.startsWith(`${k}:`))) head.push(`${k}: ${cfgInt(k) ?? dflt}`)
   }
   ensure('find_streak', 2)
-  if (block === 'review') ensure('plan_streak', 2)   // spec/tree fixes take no M by design
   ensure('max_rounds', 30)
   const counters = ['find_streak', 'plan_streak']
     .map(k => head.find(l => l.startsWith(`${k}:`)))

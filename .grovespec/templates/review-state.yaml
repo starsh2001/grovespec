@@ -1,14 +1,14 @@
 # State of one cold-review cycle - a package's review, or the tree gate.
-# File: WP-N.review.yaml (target_type result, born by `grovespec test WP-N`) or tree.verify.yaml (target_type tree). Each round is a new session that reads only this file and continues.
+# File: WP-N.review.yaml (target_type result, born by `grovespec test WP-N`) or tree.verify.yaml (target_type tree). A resumed session reads this file and continues.
 target: WP-0                 # what's under review: a package's diff (WP-N) · the whole tree (docs/tree.md)
 target_type: result          # result (the package's diff, code and spec together) | tree (decomposition or fidelity)
-nodes: [TASK-0]              # result only - the package's members, as its file lists them
+nodes: [SPEC-0]              # result only - the package's members, as its file lists them
 level: full                  # skip | light | standard | full  (reviewer count per wave, scaled to the change's reach)
 find_streak: 2               # N - find closes after N CONSECUTIVE waves confirming no NEW
                              # must-fix finding (reviewers.md §The cycle). A new must-fix
                              # resets the live counter; re-finds and record-only items don't.
 plan_streak: 2               # M - a fix plan is applied only after M consecutive clean cold
-                             # reviews of that plan (result cycles; spec fixes are lighter).
+                             # reviews of that plan (result cycles; the tree gate has no fix phase).
 max_rounds: 30               # escalation trigger on FIND waves (rounds[] phase find), not the terminator
 
 round: 1                     # total spawned passes (numbers the round files); only find waves spend max_rounds
@@ -34,7 +34,7 @@ strategies:
 # The check table (tree cycles only — a package review has no checklist).
 # The accumulation's persistent home: a check shown in an earlier wave stays shown (frozen bytes),
 # and a NEW session resumes find from this table. A fix that edits anything `basis` cites reverts
-# that check to PARTIAL; the item's confirmation round re-works exactly those.
+# that check to PARTIAL.
 checks:
   - id: D1
     verdict: PARTIAL         # PASS | PARTIAL | FAIL
@@ -43,8 +43,8 @@ checks:
     wave: 1                  # the wave that earned the current verdict
 
 # The found list (find phase) - raw finds. CLASSIFIED AT EACH WAVE BOUNDARY, never left
-# for later: `judged` records the wave's ruling (kept items also land in open_issues or
-# followups with their category). Handed to every later wave as "do not re-report these
+# for later: `judged` records the wave's ruling (a kept must-fix also lands in open_issues
+# with its category; a record item worth a look becomes an issue). Handed to every later wave as "do not re-report these
 # or their shape; find what is NOT here". An entry still `pending` (classification
 # undecided) blocks the no_new_streak from advancing until it is resolved.
 found:

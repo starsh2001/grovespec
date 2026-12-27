@@ -1,4 +1,4 @@
-"""list command (TASK-4). Shows all expenses in stored order. Consumes storage."""
+"""list command (SPEC-4). Shows all expenses in stored order. Consumes storage."""
 import storage
 
 
