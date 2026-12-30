@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="298" viewBox="0 0 960 298" role="img" aria-labelledby="title desc">
+  <title id="title">How a change to the expense record reaches three features</title>
+  <desc id="desc">SPEC-2 defines the storage contract. Add, List, and Report depend on that contract through their declared dependencies.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1">
+      <stop stop-color="#101e32"/>
+      <stop offset="1" stop-color="#07121f"/>
+    </linearGradient>
+    <radialGradient id="tint">
+      <stop stop-color="#00c78c" stop-opacity=".13"/>
+      <stop offset="1" stop-color="#00c78c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="line">
+      <stop stop-color="#53efba"/>
+      <stop offset="1" stop-color="#65d8ff"/>
+    </linearGradient>
+    <pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="9" cy="9" r="1" fill="#9fd7f3" opacity=".14"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="298" rx="20" fill="url(#bg)"/>
+  <rect width="960" height="298" rx="20" fill="url(#grid)"/>
+  <ellipse cx="255" cy="149" rx="255" ry="149" fill="url(#tint)"/>
+  <g fill="none" stroke="url(#line)" stroke-width="2.5">
+    <path d="M318 149H479"/>
+    <path d="M318 149C440 149 365 63 479 63M318 149C440 149 365 235 479 235"/>
+  </g>
+  <rect x="34" y="69" width="284" height="160" rx="14" fill="#102d32" stroke="#3dba98" stroke-width="1.5"/>
+  <g fill="#75f2c8" stroke="#102d32" stroke-width="4"><circle cx="318" cy="149" r="8"/></g>
+  <g fill="#122336" stroke="#31516b">
+    <rect x="479" y="28" width="447" height="70" rx="12"/>
+    <rect x="479" y="114" width="447" height="70" rx="12"/>
+    <rect x="479" y="200" width="447" height="70" rx="12"/>
+  </g>
+  <g fill="#7ddfff" stroke="#102033" stroke-width="3">
+    <circle cx="479" cy="63" r="7"/><circle cx="479" cy="149" r="7"/><circle cx="479" cy="235" r="7"/>
+  </g>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="59" y="110" font-size="17" font-weight="600" letter-spacing="2" fill="#71ebbe">SPEC-2</text>
+    <text x="57" y="154" font-size="33" font-weight="700" fill="#f3fffe">Storage</text>
+    <text x="59" y="194" font-size="21" fill="#bddecf">Whole-won amounts</text>
+    <g fill="#85ddff" font-size="17" font-weight="600" letter-spacing="1">
+      <text x="505" y="69">SPEC-3</text><text x="505" y="155">SPEC-4</text><text x="505" y="241">SPEC-5</text>
+    </g>
+    <g fill="#f1f7ff" font-size="24" font-weight="650">
+      <text x="603" y="71">Add</text><text x="603" y="157">List</text><text x="603" y="243">Report</text>
+    </g>
+    <g fill="#bfcee0" font-size="20">
+      <text x="710" y="70">Parse integers</text><text x="710" y="156">Format amounts</text><text x="710" y="242">Total expenses</text>
+    </g>
+  </g>
+</svg>
