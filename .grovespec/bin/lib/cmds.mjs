@@ -1154,19 +1154,22 @@ export function cmdLang (P) {
 // by hand-encoding \uXXXX codepoints — so the Claude form is pre-escaped pure ASCII: pasting
 // it verbatim has no encoding step left to get wrong (the Codex form below is plain UTF-8,
 // for a reason of its own). Q1 (language) is composed from the
-// detected locale instead — see grovespec-init references/setup.md. Every question ends with
-// the same delegate option, so one Write: rule maps it ("let GroveSpec choose").
+// detected locale instead — see grovespec-init references/setup.md. Only the structure
+// questions end with the delegate option: there it puts the choice off to plan #0, which
+// picks from the brief. Q2–Q5 carry none — delegating wrote the recommended value and nothing
+// else, two buttons for one answer (user, 2027-01-02) — so their recommended option says
+// it is the one to take when unsure.
 const DELEGATE = '맡기기 — GroveSpec이 고르기'
+const UNSURE = '잘 모르겠으면 이것. '
 const INTERVIEW = [
   {
     question: '**얼마나 자주 물을까요?**\n\n만들다 보면 정할 일이 계속 생겨요. 화면에 무엇을 보여 줄지, 애매한 요구를 어떻게 읽을지 같은 것들이요.\n\n- **늘 물어요:** 데이터 삭제 · 보안 · 되돌릴 수 없는 일은 무엇을 고르든 꼭 여쭤봐요.\n- **묻지 않아요:** 기록 형식이나 검토 진행 같은 GroveSpec 내부 일은 알아서 정하고 기록으로 남겨요.\n\n그 사이의 제품 결정을 **얼마나 자주 여쭤볼까요?**',
     header: '묻는 빈도',
     multiSelect: false,
     options: [
-      { label: '중요한 결정만 (추천)', description: '사용자가 보는 동작 · 범위 · 요구 해석처럼 결과를 바꾸는 결정만 물음. 같은 성격의 결정은 한 번에 묶어서 물음.' },
+      { label: '중요한 결정만 (추천)', description: UNSURE + '사용자가 보는 동작 · 범위 · 요구 해석처럼 결과를 바꾸는 결정만 물음. 같은 성격의 결정은 한 번에 묶어서 물음.' },
       { label: '세부도 하나하나', description: '이름 · 기본값 · 순서 같은 작은 제품 선택까지 물음. 원하는 대로 다듬기 좋지만 질문이 많아짐.' },
-      { label: '거의 알아서', description: '추천안을 골라 진행하고, 무엇을 왜 골랐는지 기록함. 추천할 만한 답이 없는 질문과 위험한 결정에서만 멈춤.' },
-      { label: DELEGATE, description: '잘 모르겠으면 이것. 추천값(중요한 결정만)으로 정함.' }
+      { label: '거의 알아서', description: '추천안을 골라 진행하고, 무엇을 왜 골랐는지 기록함. 추천할 만한 답이 없는 질문과 위험한 결정에서만 멈춤.' }
     ]
   },
   {
@@ -1174,10 +1177,9 @@ const INTERVIEW = [
     header: '발견한 문제',
     multiSelect: false,
     options: [
-      { label: '기록만 하고 나중에 고르기 (추천)', description: '발견한 문제를 기록해 두고, 이번 작업은 요청한 범위만 함. 다음 계획 때 목록에서 골라 처리. 작업이 작고 예측하기 쉬움.' },
+      { label: '기록만 하고 나중에 고르기 (추천)', description: UNSURE + '발견한 문제를 기록해 두고, 이번 작업은 요청한 범위만 함. 다음 계획 때 목록에서 골라 처리. 작업이 작고 예측하기 쉬움.' },
       { label: '관련된 것은 같이 고치기', description: '이번 작업이 건드리는 코드에 있는 문제는 함께 고침. 나머지는 기록만. 작업이 조금 커짐.' },
-      { label: '적극적으로 고치기', description: '눈에 띈 문제를 이번 작업에서 되도록 함께 고침. 코드가 빨리 정돈되지만 작업이 커지고 시간과 비용이 늘어남.' },
-      { label: DELEGATE, description: '잘 모르겠으면 이것. 추천값(기록만 하고 나중에 고르기)으로 정함.' }
+      { label: '적극적으로 고치기', description: '눈에 띈 문제를 이번 작업에서 되도록 함께 고침. 코드가 빨리 정돈되지만 작업이 커지고 시간과 비용이 늘어남.' }
     ]
   },
   {
@@ -1185,10 +1187,9 @@ const INTERVIEW = [
     header: '꼼꼼함',
     multiSelect: false,
     options: [
-      { label: '균형 (추천)', description: '지금 쓰는 AI 모델에 맞춰 검토 횟수를 정함. 최신 모델이면 한 번, 그 이전 모델이면 두 번. 대부분의 프로젝트에 맞는 기본값.' },
+      { label: '균형 (추천)', description: UNSURE + '지금 쓰는 AI 모델에 맞춰 검토 횟수를 정함. 최신 모델이면 한 번, 그 이전 모델이면 두 번. 대부분의 프로젝트에 맞는 기본값.' },
       { label: '가볍게', description: '검토가 한 번 조용하면 끝냄. 가장 빠르고 쌈. 작은 도구나 실험용 프로젝트에 맞음.' },
-      { label: '꼼꼼하게', description: '새 문제가 두 번 연속 안 나와야 검토를 끝냄. 놓치는 문제가 가장 적지만 가장 느리고 비쌈. 돈이나 개인 정보를 다루는 프로젝트에 맞음.' },
-      { label: DELEGATE, description: '잘 모르겠으면 이것. 추천값(균형)으로 정함.' }
+      { label: '꼼꼼하게', description: '새 문제가 두 번 연속 안 나와야 검토를 끝냄. 놓치는 문제가 가장 적지만 가장 느리고 비쌈. 돈이나 개인 정보를 다루는 프로젝트에 맞음.' }
     ]
   },
   {
@@ -1196,9 +1197,8 @@ const INTERVIEW = [
     header: '편집 라우팅 훅',
     multiSelect: false,
     options: [
-      { label: '설치 (추천)', description: '수정하는 순간에 라우팅 판단 재료가 주입됨 — 에이전트가 계약 변경을 놓칠 확률이 줄어듦. 다음 세션에서 호스트가 새 프로젝트 훅의 승인을 한 번 물어봄(정상 절차).' },
-      { label: '설치 안 함', description: '훅 없이 사후 감지(fresh)만으로 운영. 나중에 마음이 바뀌면 grovespec hooks install 한 줄.' },
-      { label: DELEGATE, description: '잘 모르겠으면 이것. 추천값(설치)으로 정함.' }
+      { label: '설치 (추천)', description: UNSURE + '수정하는 순간에 라우팅 판단 재료가 주입됨 — 에이전트가 계약 변경을 놓칠 확률이 줄어듦. 다음 세션에서 호스트가 새 프로젝트 훅의 승인을 한 번 물어봄(정상 절차).' },
+      { label: '설치 안 함', description: '훅 없이 사후 감지(fresh)만으로 운영. 나중에 마음이 바뀌면 grovespec hooks install 한 줄.' }
     ]
   },
   {
