@@ -19,7 +19,7 @@ The [storage contract](examples/expense-cli/docs/specs/SPEC-2.md#contract) defin
 With Git and Node.js 18 or later, you can inspect the example without an AI account or a package install.
 
 ```bash
-git clone --branch v1.0.3 https://github.com/starsh2001/grovespec.git
+git clone --branch v1.0.4 https://github.com/starsh2001/grovespec.git
 cd grovespec/examples/expense-cli
 node ../../.grovespec/bin/grovespec.mjs tree
 node ../../.grovespec/bin/grovespec.mjs impact SPEC-2
@@ -38,7 +38,7 @@ The tree shows five specs. The impact check names **SPEC-3, SPEC-4, and SPEC-5**
 
 Use Node.js 18 or later and Git 2.31 or later. Work in a Git repository with full history so GroveSpec can find previously issued spec numbers.
 
-From the clone above or the [v1.0.3 archive](https://github.com/starsh2001/grovespec/archive/refs/tags/v1.0.3.zip), copy the entire `.grovespec/` folder to your project root. Copy the skill folders for one or both agents, preserving the paths.
+From the clone above or the [v1.0.4 archive](https://github.com/starsh2001/grovespec/archive/refs/tags/v1.0.4.zip), copy the entire `.grovespec/` folder to your project root. Copy the skill folders for one or both agents, preserving the paths.
 
 - **Claude Code** — `.claude/skills/grovespec-*`
 - **Codex** — `.agents/skills/grovespec-*`
@@ -82,7 +82,7 @@ The agent can use `status` for pending decisions, `fresh` for edits outside the 
 
 ## Reference
 
-**v1.0.3** uses format 2. For an older project, read [Upgrading a project](REFERENCE.md#upgrading-a-project) before replacing any files.
+**v1.0.4** uses format 2. For an older project, read [Upgrading a project](REFERENCE.md#upgrading-a-project) before replacing any files.
 
 [All nine skills and CLI](REFERENCE.md) · [Workflow](WORKFLOW.md) · [Design](METHODOLOGY.md) · [File formats](.grovespec/templates/FORMATS.md) · [Changelog](CHANGELOG.md)
 
