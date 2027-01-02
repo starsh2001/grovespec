@@ -26,7 +26,7 @@ Root = the whole app (skeleton), with the entry points under it. (A *trivial sin
 **No clear entry points** (a tangle with no front door)? Map what you *can* (even a flat list) and record the missing structure as an issue — don't invent an entry-point layer that isn't there.
 
 ### 2. Features under each entry point
-Make a feature node for what each entry point *actually does*. **Stop-splitting rule:** a thing is a node only if it has a *single nameable responsibility* **and** its own *contract* (inputs/outputs other nodes call). No contract of its own (a button, a one-line helper, an inline step) → implementation detail, not a node. Keep splitting (a feature inside a feature) only while each part still has its own contract.
+Make a feature node for what each entry point *actually does*. **Stop-splitting rule:** a thing is a node only if it has a *single nameable responsibility* **and** its own *contract* (behavior or rules a user can observe and others rely on). No contract of its own (a button, a one-line helper, an inline step) → implementation detail, not a node. Keep splitting (a feature inside a feature) only while each part still has its own contract.
 
 ### 3. Find shared modules
 **Trigger: imported/called from 2+ places (grep-confirmed) → a shared node.** (Borderline two-caller utils: the tiebreaker is "without this, can the others not be built *around* it?" — if they can, keep it inline in that feature.)
@@ -34,9 +34,9 @@ Make a feature node for what each entry point *actually does*. **Stop-splitting 
 
 ### 4. Extract each node's contract from the code (most important)
 So that another node can use this one *without seeing the internals*:
-- **What it takes·gives**: from the signature.
+- **What it takes·gives**: what the user gives it and gets back — read it from the signature, write it in the names the user sees (`FORMATS.md` "Only names from outside the code").
 - **Invariants**: from the behavior — units, order (does it sort?), empty cases (empty value? exception?), side effects.
-- **Make the implicit explicit too**: things obvious from the code but written nowhere (e.g. "amount is a whole-won integer", "load returns an empty list when the file is missing").
+- **Make the implicit explicit too**: things obvious from the code but written nowhere (e.g. "amount is a whole-won integer", "a missing data file reads as empty").
 - **Responsibility split**: who does validation·locking (this node? the caller?).
 - **Mark the gaps**: edges the code doesn't pin down (broken input, etc.) — write them as *undefined in the contract* — AC items prefixed `(gap)` (`FORMATS.md`). Don't fill them with guesses.
 - **Watch for bugs**: pin the code's *current* behavior as the contract, but if it's an *obvious bug*, don't freeze it into the contract — write its AC item as a `(gap)` (the contract doesn't promise it yet) and park the bug as an issue (`--type bug`) for a later `revise`. (Code-first, but don't enshrine a bug as a contract.)
@@ -51,11 +51,11 @@ So that another node can use this one *without seeing the internals*:
 
 ### 6. Write the tree · specs
 - `tree.md`: the real structure as-is, by id (don't invent intermediate layers).
-- Each node's spec: follow the template/FORMATS for format; here, fill only the *content* (concept·contract), in `config.language`.
+- Each node's spec: follow the template/FORMATS for format; here, fill only the *content* (concept·contract), in `config.language`. Which files are its code stays out of the spec: the fidelity check's map holds it, and `conventions.md` *Structure* states the pattern that finds it (step 7).
 
 ### 7. Risks·conventions (code facts only)
 - *Global invariants* confirmed from the code (e.g. amount units, time zone) → `conventions.md`. For brownfield, don't leave it empty — facts *the code guarantees* may be written (they're facts, not hypotheses).
-- *The layout as it is* → `conventions.md` `### Structure` (under Common Rules): where code, tests, docs, resources, scripts and deploy files live, how modules split, where shared code sits. No structure profile applies and no file moves; a layout worth changing is structural debt, an issue (step 8).
+- *The layout as it is* → `conventions.md` `### Structure` (under Common Rules): where code, tests, docs, resources, scripts and deploy files live, how modules split, where shared code sits, and the pattern that leads from a behavior to its code (e.g. one module per command group). No structure profile applies and no file moves; a layout worth changing is structural debt, an issue (step 8).
 - "Where it might break" → `brief.md` risks. Not guesses, only what's visible in the code.
 - **Risks vs findings — don't blur them.** A brief *risk* is *where it might break* (standing danger that shapes future work). A concrete *defect you can already point at* (a bug · a duplication · a doc↔code clash · a structural tangle) is **not** a risk — it goes in the backlog (step 8) with a fix-path.
 

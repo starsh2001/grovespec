@@ -12,7 +12,7 @@ You review for a **competent implementer/consumer** who will research, make reas
 
 ## SCOPE — what a spec may and may not contain
 A package's diff carries spec changes beside the code, and the tree gate reads specs whole, so this line holds for both:
-- A spec states the **contract** — what it *takes · gives · guarantees* — and the line is **what a consumer can observe**: the public names it calls, the shape of what crosses the boundary, error behavior, ordering, any atomicity a consumer relies on. It does **not** state the unobservable inside — algorithms, private structure, a store's internal schema. "The file is valid JSON after every add" is contract; "writes go through a temp-file rename" is mechanism.
+- A spec states the **contract** — what it *takes · gives · guarantees* — and the line is **what the product's user can observe**, in the names they see: the commands, options, screens, messages, settings and files they handle (a library's public API is its users'), error behavior, ordering, any atomicity they rely on. It does **not** state the unobservable inside — algorithms, private structure, a store's internal schema, the names of functions, classes and source files. "The file is valid JSON after every add" is contract; "writes go through a temp-file rename" is mechanism.
 - A **skeleton**'s spec states its child pieces, the boundaries between them, and the cross-cutting invariants all children respect, and defers the rest.
 - **An unspecified mechanism, an edge a child owns, or a detail deferred with `[→ child/deferred: …]` is not a gap — do not raise it.**
 

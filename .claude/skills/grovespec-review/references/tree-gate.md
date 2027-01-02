@@ -15,7 +15,7 @@ Runs on the whole tree (after plan #0, and after a change to its shape or `refs`
 
 ## The tree gate — the fidelity checklist (F1–F4)
 Runs **once per brownfield adoption**, on the mapped tree, before any package — the cold check on the *survey itself*, in **one wave**: a check that wave leaves PARTIAL is shown to the person, not re-waved. **The criteria is the code**: every check is answered by reading (or running) it.
-- **F1 Code↔tree coverage — paste the two maps** — every source file/module → an owning node, and every node → the real code it names: **0 unowned files, 0 code-less nodes**. *(coverage-mapper)*
+- **F1 Code↔tree coverage — paste the two maps** — every source file/module → an owning node, and every node → the real code behind it: **0 unowned files, 0 code-less nodes**. The maps are this check's working, never spec lines — a spec does not name its code (`FORMATS.md` "Only names from outside the code"). *(coverage-mapper)*
 - **F2 Contract↔behavior fidelity — sample and show** — pick the highest-risk nodes (entry points · shared state · the biggest), read their code, and check each sampled Contract states what the code *actually does*. A Contract promising what the code doesn't do, or behavior consumers rely on that no Contract names, is the finding: node + clause + code line. *(code-reader)*
 - **F3 No beautification** — the tree mirrors the real structure: a tangled module maps to a tangled node. **A tree cleaner than its code is a falsified survey.** *(honesty-auditor)*
 - **F4 Backlog honesty** — what the survey noticed as wrong is filed as issues, not smoothed over. Spot-check the code for defects no issue names. *(honesty-auditor)*
