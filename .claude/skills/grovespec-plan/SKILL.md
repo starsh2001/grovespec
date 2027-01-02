@@ -9,7 +9,7 @@ description: "The planning pass — decides what to build next and bundles it in
 
 > **Language: read it first.** Read `language:` from `.grovespec/config.yaml` (or `node .grovespec/bin/grovespec.mjs lang`) and write **every** reply in that language. These files are English; your output is not. **The unit a plan opens is a *milestone*** in every language and in everything you write. *Round* is only a review round: where older records call the milestone a round, don't copy their word.
 
-> **Decisions** follow `FORMATS.md` *Three kinds of decision*: GroveSpec's own (which path, record format) you decide and record; every disposition you put to the person marks a recommended option `(추천)` you would actually choose, with a "delegate" option and a free-form answer. **"Anything new to build?" is not a disposition** — it has no recommended option: show instead what the current scope does *not* do and what waits on real data (3–5 lines from the brief and records).
+> **Decisions** follow `FORMATS.md` *Three kinds of decision*: GroveSpec's own (which path, record format) you decide and record; every disposition you put to the person marks a recommended option `(추천)` you would actually choose, with the delegate option "일단 추천대로 (회고 때 다시 보기)" and a free-form answer. **"Anything new to build?" is not a disposition** — it has no recommended option: show instead what the current scope does *not* do and what waits on real data (3–5 lines from the brief and records).
 
 ## Which mode
 Run `node .grovespec/bin/grovespec.mjs next`:

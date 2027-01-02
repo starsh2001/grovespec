@@ -9,7 +9,7 @@ A work package (`WP-N`, one file in `paths.packages`) is the only unit of work: 
 
 > **Language: read it first.** Read `language:` from `.grovespec/config.yaml` (or `node .grovespec/bin/grovespec.mjs lang`) and write **every** reply in that language. These files are English; your output is not.
 
-> **Decisions** follow `FORMATS.md` *Three kinds of decision*: GroveSpec's own you decide and record; a product one (a behavior the spec leaves open, a stack, a library) is asked per `disposition.ask` — under `decisions` only as the requirement a client would state, never the mechanism or a smaller choice — with a recommended option `(추천)` and its why, a "delegate" option and a free-form answer; a risky one is always asked.
+> **Decisions** follow `FORMATS.md` *Three kinds of decision*: GroveSpec's own you decide and record; a product one (a behavior the spec leaves open, a stack, a library) is asked per `disposition.ask` — under `decisions` only as the requirement a client would state, never the mechanism or a smaller choice — with a recommended option `(추천)` and its why, the delegate option "일단 추천대로 (회고 때 다시 보기)" and a free-form answer; a risky one is always asked.
 
 > **Runs happen on the person's machine.** A test, the product or a measurement that drives their mouse, keyboard or windows, or changes their settings or services, runs only with their OK, every time; a test you write that does is named in `conventions.md`. Every run is bounded, owned and cleaned up (`FORMATS.md` "The person's machine").
 

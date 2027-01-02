@@ -9,7 +9,7 @@ Three kinds of change, each with one path. **Nothing here reopens a node**: a no
 
 > **Language: read it first.** Read `language:` from `.grovespec/config.yaml` (or `node .grovespec/bin/grovespec.mjs lang`) and write **every** reply in that language. These files are English; your output is not.
 
-> **Decisions** follow `FORMATS.md` *Three kinds of decision*: which path a change takes is GroveSpec's own; a product one (split · merge · move, how to change) is asked per `disposition.ask` with a recommended option `(추천)` — the structurally right one, not the smallest change — a "delegate" option and a free-form answer.
+> **Decisions** follow `FORMATS.md` *Three kinds of decision*: which path a change takes is GroveSpec's own; a product one (split · merge · move, how to change) is asked per `disposition.ask` with a recommended option `(추천)` — the structurally right one, not the smallest change — the delegate option "일단 추천대로 (회고 때 다시 보기)" and a free-form answer.
 
 ## A. A behavior change to built nodes → a one-work package
 1. **Claim the tree:** `node .grovespec/bin/grovespec.mjs claim tree revise` — non-zero = **stop** and report what it printed.
